@@ -1,54 +1,41 @@
-# Hosts 域名映射 & Profile 场景功能
+# Hosts 域名映射与 Profile 场景
 
-## 概述
+本文深入说明这两项功能的**行为细节与设计约束**。命令速查见 [用户指南](USER_GUIDE.md#7-域名映射hosts)。
 
-EnvTools v0.2 新增两大功能：
-1. **Hosts 域名映射组** — 管理系统 hosts 文件条目，按组启用/禁用
-2. **Profile 场景** — 将多个组绑定为场景，一键激活整套环境
+---
 
-## Hosts 域名映射
+## 1. Hosts 域名映射
 
-### 环境与 Hosts
+### 1.1 与环境的关系
 
-v0.3 起不再区分「环境变量组」和「hosts 组」：一个环境同时可以持有环境变量和
-域名映射，二者互不影响。
+早期版本把「环境变量组」与「hosts 组」建模为互斥的两种类型。当前版本已统一：**任一环境都可同时持有环境变量与域名映射**。
 
 ```bash
 envtools group create local-services -d "本地微服务域名"
-```
-
-> `kind` 字段仍会写入配置文件以兼容旧版本，但读取时不再限制环境可容纳的内容。
-
-### 管理 Hosts 条目
-
-```bash
-# 添加映射
+envtools set local-services API_GATEWAY=http://api.local
 envtools hosts add local-services 127.0.0.1 api.local
 envtools hosts add local-services 127.0.0.1 auth.local
-envtools hosts add local-services 10.0.0.5 db.local
-
-# 删除映射
-envtools hosts remove local-services auth.local
 ```
 
-### 同步到系统
+> 配置文件中的 `kind` 字段仅用于兼容旧配置，不参与任何判断。
 
-启用 hosts 组后，执行 sync 写入系统 hosts 文件：
+### 1.2 同步语义
 
-```bash
-envtools enable local-services
-envtools hosts sync
+`hosts sync` 不是「追加」，而是**按当前启用状态整体重写标记块**：
+
+| 当前启用环境的映射总数 | 行为 |
+|---|---|
+| > 0 | 用全部映射替换标记块内内容 |
+| = 0 | 清空标记块内容（保留标记本身或整块移除） |
+
+因此重复执行 sync 是幂等的。
+
+### 1.3 标记块
+
 ```
-
-**注意**：sync 操作需要管理员权限，系统会弹出 UAC/sudo 提示。
-
-### 标记块管理
-
-EnvTools 使用标记块方式管理 hosts 文件，不会影响用户手写条目：
-
-```
-# 用户原有条目不受影响
+# 用户原有条目
 127.0.0.1 localhost
+127.0.1.1 my-machine
 
 # >>> envtools managed >>>
 127.0.0.1 api.local
@@ -57,99 +44,79 @@ EnvTools 使用标记块方式管理 hosts 文件，不会影响用户手写条�
 # <<< envtools managed <<<
 ```
 
-### Hosts 文件位置
+约束：
+
+- **标记块外的内容永不改动**——这是本项目对系统文件的核心安全边界。
+- 写入失败（权限不足）返回 `ElevationRequired`，提示用户提权后重试。
+- 同一 hostname 在多个启用环境中出现时，合并后按出现顺序写入（高优先级环境先处理）。
+
+### 1.4 提权
+
+| 平台 | 机制 | 用户体验 |
+|---|---|---|
+| Windows | `Start-Process -Verb RunAs` | UAC 弹窗 |
+| Linux | `pkexec <envtools> ...` | polkit 认证弹窗（需桌面提供 agent） |
+| macOS | `osascript ... with administrator privileges` | 系统密码弹窗 |
+
+无图形环境（如 SSH、容器）时 `pkexec` 可能失败，此时请直接用 `sudo` 运行 `hosts sync`。
+
+### 1.5 文件位置
 
 | 平台 | 路径 |
-|------|------|
+|---|---|
 | Windows | `C:\Windows\System32\drivers\etc\hosts` |
-| Linux/macOS | `/etc/hosts` |
+| Linux / macOS | `/etc/hosts` |
 
 ---
 
-## Profile 场景
+## 2. Profile 场景
 
-### 概念
+### 2.1 概念
 
-Profile 是一组关联组的集合。激活 Profile 会启用其中所有组（叠加模式，不影响其他已激活组）。
-
-### CLI 操作
-
-```bash
-# 创建场景
-envtools profile create fullstack-dev -d "全栈开发环境" -g nodejs-env,local-dns,python-ml
-
-# 查看场景
-envtools profile list
-envtools profile show fullstack-dev
-
-# 激活（启用所有关联组）
-envtools profile activate fullstack-dev
-
-# 停用（禁用所有关联组）
-envtools profile deactivate fullstack-dev
-
-# 删除
-envtools profile delete fullstack-dev
-```
-
-### GUI 操作
-
-左侧栏顶部的 **Profiles** 区域：
-- 展开/收起 Profile 列表
-- 点击 **Activate** 按钮激活场景
-- 点击 **Deactivate** 按钮停用场景
-- 点击 **+ Create Profile** 创建新场景
-
----
-
-## 提权机制
-
-修改 hosts 文件需要管理员权限。EnvTools 通过以下方式提权：
-
-| 平台 | 方式 |
-|------|------|
-| Windows | `Start-Process -Verb RunAs`（弹出 UAC） |
-| Linux | `pkexec`（弹出 polkit 认证） |
-| macOS | `osascript` with administrator privileges |
-
-如果权限不足，CLI 会返回 `ElevationRequired` 错误并提示用户以管理员身份重试。
-
----
-
-## 配置文件格式
-
-所有配置存储在 `~/.envtools/config.toml`：
+Profile 是环境的具名集合。它不复制内容，只持有环境名列表：
 
 ```toml
-[[groups]]
-name = "nodejs-env"
-kind = "env"   # 兼容字段，忽略
-description = "Node.js 开发环境"
-active = true
-priority = 5
-
-[[groups.variables]]
-key = "NODE_ENV"
-value = "development"
-path_mode = "override"
-
-[[groups]]
-name = "local-dns"
-kind = "env"   # 兼容字段，忽略
-description = "本地开发域名"
-active = true
-priority = 0
-
-[[groups.hosts_entries]]
-ip = "127.0.0.1"
-hostname = "api.local"
-
-[[groups.hosts_entries]]
-ip = "127.0.0.1"
-hostname = "db.local"
-
 [[profiles]]
 name = "fullstack-dev"
 description = "全栈开发环境"
-groups = ["nodejs-env", "local-dns"]
+groups = ["nodejs-env", "local-dns", "python-ml"]
 ```
+
+### 2.2 激活语义
+
+- `activate`：对每个成员执行 enable，**再同步一次**环境状态
+- `deactivate`：对每个成员执行 disable
+- **叠加**：不触碰非成员环境。若成员中某个已被其他方式启用，激活是幂等的
+
+### 2.3 使用场景
+
+| 场景 | 配置 |
+|---|---|
+| 按技术栈切换 | `node-dev`、`java-dev`、`go-dev` 各自一套 profile |
+| 按项目切换 | 每个项目一个 profile，绑定其所需的环境与域名 |
+| 环境隔离 | `staging` profile 与 `prod` profile 互斥使用 |
+
+### 2.4 GUI 操作
+
+左侧「场景」区域：
+
+- 展开/收起 Profile 列表
+- 「激活」/「停用」按钮
+- 「+ 创建场景」
+
+激活后左侧环境列表的开关状态会同步更新。
+
+---
+
+## 3. 配置文件格式
+
+`~/.envtools/config.toml` 完整示例见 [用户指南 §10](USER_GUIDE.md#10-配置文件)。
+
+关键的向后兼容点：
+
+| 字段 | 状态 |
+|---|---|
+| `groups[].kind` | 保留写入，读取后忽略 |
+| `groups[].variables[].path_mode` | 生效；缺失时按 `override` 处理 |
+| `groups[].hosts_entries` | 生效；与 variables 并存 |
+| `profiles[].groups` | 环境名列表；引用不存在环境时激活会报 `GroupNotFound` |

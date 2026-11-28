@@ -1,0 +1,207 @@
+# AGENTS.md
+
+本文件为 AI 编码助手提供项目上下文。人类贡献者请读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [开发手册](docs/DEVELOPMENT.md)。
+
+---
+
+## 1. 项目是什么
+
+EnvTools —— 跨平台开发环境切换工具。一个「环境」同时承载**环境变量**与 **hosts 域名映射**，一键启停，已打开的终端实时生效。
+
+- Rust workspace（4 个 crate）+ Tauri v2 + React 19
+- 目标平台：Windows / Linux / macOS，x86_64 与 aarch64
+- Shell：bash / zsh / fish / PowerShell
+- 架构：DDD 分层 + Port/Adapter；TDD 工作流
+
+---
+
+## 2. 必须遵守的硬约束
+
+改动前先确认不违反以下任何一条。违反会被评审退回。
+
+### 2.1 依赖方向
+
+```
+domain ← application ← infrastructure ← (cli | src-tauri)
+```
+
+- Domain **零框架依赖**：禁止 serde / clap / tokio / 任何 I/O。
+- trait 定义在内层（`GroupRepository` 在 domain，`StateFileWriter` 在 application），实现在 infrastructure。
+- 禁止内层反向依赖外层。
+
+### 2.2 Shell 集成不变量（最高风险区）
+
+修改 `crates/cli/src/commands/mod.rs` 的 hook 生成或 `crates/infrastructure/src/shell/state_writer.rs` 时：
+
+1. **原始值必须可还原**。首次托管某键时把原值存入 `__ENVTOOLS_ORIG_<KEY>`，每轮应用前先还原。否则禁用环境会把 `PATH` 清空，用户的 shell 直接瘫痪。
+2. **fish 禁止字符串插值**。`set -gx PATH "/x:${PATH}"` 在 fish 中既是语法错误又会中断整个状态文件。必须 `set -gx PATH /x $PATH`，追加用 `set -ga`。
+3. **zsh 需 `setopt localoptions shwordsplit`**，且禁止 `${VAR_$x}` 形式（bad substitution），用 `eval` 间接取值。
+4. **状态文件的键清单标记**是 hook 判断托管范围的唯一依据：bash 用 `__ENVTOOLS_MANAGED_KEYS="..."`，fish 与 pwsh 用 `# __ENVTOOLS_INCOMING_KEYS ...`。
+5. 改 hook 或 writer 后，**必须在真实 bash / zsh / fish 中验证**启用 → 修改 → 禁用全流程，确认 `PATH` 完整。
+
+### 2.3 hosts 安全边界
+
+- 只替换 `# >>> envtools managed >>>` 与 `# <<< envtools managed <<<` 之间的内容。
+- 标记块外的用户条目**永不改动**。
+- 同步失败返回 `ElevationRequired`，不得静默忽略。
+
+### 2.4 用户可见文案
+
+全部走 `src/i18n/index.ts`（GUI）或 CLI 输出层，**禁止硬编码中文/英文文案到组件**。Domain 层错误是语言无关的语义枚举。
+
+### 2.5 Tailwind 色阶
+
+只用 Tailwind **默认**色阶。`gray-750`、`slate-850` 这类自定义值不会生成 CSS 类，表现为「样式不生效」。排查深色模式问题时优先怀疑这一点。
+
+---
+
+## 3. 代码地图
+
+```
+crates/domain/src/
+  model/managed_group.rs     聚合根：变量/映射的增删、enable/disable、duplicate
+  model/env_variable.rs      值对象：key/value/path_mode + 校验
+  model/hosts_entry.rs       值对象：ip/hostname + 校验
+  model/priority.rs          值对象：优先级比较
+  model/profile.rs           聚合根：环境名集合
+  model/group_kind.rs        兼容枚举（不参与逻辑）
+  service/group_policy.rs    核心：跨环境合并 + ValueComposition
+  repository.rs              Repository trait
+  event.rs                   领域事件
+
+crates/application/src/
+  use_case/enable_group.rs   启用 + 触发同步
+  use_case/disable_group.rs  禁用 + 触发同步
+  use_case/sync_environment.rs  解析并写状态文件
+  use_case/manage_group.rs   增删查 + duplicate_group
+  use_case/manage_profile.rs 场景增删启停
+  use_case/export_import.rs  JSON 导入导出
+  port.rs                    StateFileWriter / HostsFileWriter / ElevationService
+  dto.rs                     跨层数据传输
+
+crates/infrastructure/src/
+  persistence/toml_repository.rs   config.toml 读写
+  shell/state_writer.rs            三种 shell 状态文件写出（高风险）
+  hosts/writer.rs                  标记块写入
+  hosts/elevation.rs               pkexec / osascript / RunAs
+  platform/{linux,macos,windows}.rs  系统级环境持久化适配器
+
+crates/cli/src/
+  main.rs                    clap 定义
+  commands/mod.rs            命令实现 + shell hook 生成（高风险）
+
+src-tauri/src/
+  lib.rs                     invoke_handler 注册 + Windows PS hook 注入
+  commands.rs                20 个 IPC 命令
+  tray.rs                    托盘菜单
+
+src/
+  App.tsx                    全局状态、布局、增删改查编排
+  components/EnvironmentList.tsx    左侧列表 + 开关/复制/删除
+  components/EnvironmentEditor.tsx  右侧双标签页
+  components/CreateEnvironmentModal.tsx
+  components/DuplicateEnvironmentModal.tsx
+  components/ProfileSection.tsx
+  components/SettingsPanel.tsx      主题与语言
+  i18n/index.ts              en/zh 全量文案
+```
+
+---
+
+## 4. 常见任务的正确路径
+
+### 新增 GUI 功能（四处齐全，缺一不通）
+
+1. `src-tauri/src/commands.rs` 加 `#[tauri::command]`
+2. `src-tauri/src/lib.rs` 的 `invoke_handler` 注册
+3. 需要业务逻辑则在 `crates/application/src/use_case/` 建用例
+4. React 侧组件 + `src/i18n/index.ts` 文案
+
+### 新增 CLI 命令
+
+1. `crates/cli/src/main.rs` 加 clap 变体
+2. `crates/cli/src/commands/mod.rs` 实现（保持薄，只做转换 + 调 Use Case）
+3. `crates/cli/tests/cli_test.rs` 加 `assert_cmd` 端到端测试
+4. 更新 `README.md` 与 `docs/USER_GUIDE.md`
+
+### 修改领域行为
+
+先写失败测试（`crates/domain/tests/`），再改 `managed_group.rs` / `group_policy.rs`。Domain 测试**不允许 mock**。
+
+---
+
+## 5. 测试与验证
+
+```bash
+cargo test --workspace                      # 97 个测试，必须全绿
+cargo fmt --all -- --check
+cargo clippy --workspace -- -D warnings
+npx tsc --noEmit                            # 动前端时
+```
+
+**`cargo test --workspace` 不编译 `src-tauri`**（它是独立 cargo 项目、workspace 中 exclude）。GUI 改动必须单独 `cd src-tauri && cargo build`。
+
+真机验证要求（单元测试覆盖不到）：
+
+| 改动 | 必须验证 |
+|---|---|
+| shell hook / state_writer | bash、zsh、fish 三种真实 shell 的启用→修改→禁用全流程，`PATH` 完整 |
+| hosts 同步 | 真实 `/etc/hosts` 写入、`getent hosts` 解析、用户条目保留、禁用后清理 |
+| GUI 布局 | 浅色 + 深色两种主题，中英文两种语言 |
+
+已知陷阱：状态文件按**秒级 mtime** 判断变更。验证实时更新时两次写入需间隔 ≥1 秒，否则 hook 认为文件未变。
+
+---
+
+## 6. 提交规范（钩子强制）
+
+```
+<类型>(<信息位>): <描述>
+```
+
+| 类型 | 信息位 | 示例 |
+|---|---|---|
+| `feat` | **必填** `#<数字>` | `feat(#1234): 新增环境复制` |
+| `fix` | **必填** `#<数字>` / `st` / `ac` | `fix(st): 修正深色模式色阶` |
+| `perf` `chore` `test` `refactor` `build` `style` `docs` | 可选模块名 | `docs(readme): 重写快速开始` |
+
+`feat` 不接受 `st`/`ac`/模块名。其他类型不接受 `#数字`。`Merge`/`Revert` 开头跳过校验。
+
+---
+
+## 7. 当前状态与已知缺口
+
+| 项 | 状态 |
+|---|---|
+| Linux（bash/zsh/fish） | 已真机验证：变量生效、实时更新、PATH 合并、禁用还原、hosts 解析 |
+| GUI（Linux） | 已真机验证：双标签页、复制、启停、主题、双语 |
+| **Windows / PowerShell** | **未真机验证**。`write_powershell` 与 lib.rs 中的 PS hook 仅为代码级实现 |
+| macOS | 未真机验证 |
+| `hook_generator.rs` | 空占位文件，实际 hook 生成在 `crates/cli/src/commands/mod.rs` |
+| `platform/*.rs` | `SystemEnvRepository` 适配器存在但主流程未使用（依赖状态文件 + hook） |
+
+向用户汇报时，不要声称未验证的平台已通过。
+
+---
+
+## 8. 文档维护
+
+改动代码后同步更新对应文档：
+
+| 触发 | 更新 |
+|---|---|
+| 新增用户可见能力 | `README.md`、`docs/USER_GUIDE.md` |
+| 命令/参数/配置格式变更 | `docs/USER_GUIDE.md` |
+| 分层、模型、核心流程变更 | `docs/ARCHITECTURE.md` |
+| 构建/测试流程变更 | `docs/DEVELOPMENT.md` |
+| workflow 变更 | `docs/githubAction.md` |
+| 项目事实或约束变更 | 本文件 |
+
+---
+
+## 9. 环境注意事项（本工作区）
+
+- 这是 git worktree，所有命令在 worktree 根目录执行，**不要 `cd` 到主仓库根**。
+- git stash 栈与其他 worktree 共享，禁止裸 `git stash` / `git stash pop`；需要暂存时用 WIP 提交或 `git stash push -u -m "<唯一标签>"`。
+- 本地开发务必用 `--config-dir` 指向临时目录，避免污染 `~/.envtools` 与真实的 `/etc/hosts`。
+- 测试 `/etc/hosts` 相关功能后，务必从备份还原。

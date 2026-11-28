@@ -1,78 +1,175 @@
 # EnvTools
 
-跨平台环境管理工具：一个环境同时包含环境变量与 Hosts 域名映射，配合场景（Profile）一键切换。支持 CLI / GUI 双模式，已打开终端实时生效。
+[![CI](https://github.com/kingStart/env_switch_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/kingStart/env_switch_tool/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+跨平台开发环境切换工具。**一个环境同时承载环境变量与 hosts 域名映射**，一键启用/禁用，已打开的终端实时生效，无需重启。
+
+支持 CLI 与 GUI 双形态，覆盖 bash / zsh / fish / PowerShell。
+
+---
+
+## 为什么需要它
+
+日常开发常在多套配置间切换：本地全栈需要 `api.local → 127.0.0.1` 同时把 `API_URL` 指向本地；切到预发又要整套换掉。传统做法是手动改 `/etc/hosts`、手改 `~/.bashrc`、再 `source` 一遍——易错、不可回滚、已开的终端还得重开。
+
+EnvTools 把这些收进「环境」这一个概念：
+
+- 一个环境 = 环境变量 + 域名映射（**不再二选一**）
+- 启用即生效，禁用即还原（保留你原本的值，不是清空）
+- 多个环境可叠加，按优先级解决冲突
+
+---
 
 ## 特性
 
-- **环境管理**: 一个环境同时承载环境变量和域名映射，一键启用/禁用
-- **环境变量**: 按环境管理变量（Java/Node/Go/Production...），支持 PATH 合并
-- **Hosts 域名映射**: 管理本地域名解析，随环境启用/禁用，自动写入系统 hosts 文件
-- **快速复制**: 一键复制环境（含全部变量与映射），副本默认不启用
-- **Profile 场景**: 将多个环境绑定为场景（如"全栈开发"），一键激活整套配置
-- **实时生效**: 修改后所有已打开终端自动获取新环境变量，无需重启
-- **跨平台**: Windows / Linux / macOS，支持 bash / zsh / fish / PowerShell
-- **PATH 智能合并**: 支持 prepend / append / override 三种模式
-- **优先级冲突解决**: 多环境同时启用时，高优先级值胜出
-- **导入/导出**: JSON 格式，团队共享配置
-- **GUI + 系统托盘**: 图形化管理，托盘快速切换
-- **零配置**: `envtools init` 自动检测 shell 并注入 hook
-- **安全提权**: Hosts 文件操作按需弹出 UAC/sudo 提权
+| 特性 | 说明 |
+|---|---|
+| 统一环境模型 | 同一个环境可同时持有变量与域名映射 |
+| 实时生效 | 基于状态文件 mtime，已打开的终端在下一次提示符刷新时生效 |
+| 安全还原 | 记录首次托管前的原值，禁用后精确还原（`PATH` 不会被打断） |
+| 三种合并模式 | `override` 覆盖 / `prepend` 前置 / `append` 追加 |
+| 优先级冲突解决 | 多环境定义同一变量时，高优先级胜出 |
+| 环境复制 | 一键复制环境（含全部内容），副本默认未启用 |
+| Profile 场景 | 多个环境绑定为一套场景，一键启停 |
+| Hosts 标记块 | 只替换 `# >>> envtools managed >>>` 块内内容，不碰手写条目 |
+| 跨平台 | Windows / Linux / macOS；bash / zsh / fish / PowerShell |
+| 导入导出 | JSON 格式，便于团队共享与迁移 |
+| 双形态 | CLI + Tauri GUI（含系统托盘） |
+
+---
+
+## 安装
+
+### 从 Release 下载
+
+到 [Releases](https://github.com/kingStart/env_switch_tool/releases) 下载对应平台的 CLI 二进制或 GUI 安装包。
+
+### 从源码编译
+
+```bash
+git clone https://github.com/kingStart/env_switch_tool.git
+cd env_switch_tool
+
+# CLI
+cargo install --path crates/cli
+
+# GUI（需要 Node.js 20+，Linux 还需 GTK3/WebKit2GTK 开发包，见 docs/DEVELOPMENT.md）
+npm install && npm run build
+cd src-tauri && cargo build --release
+```
+
+### 初始化（仅一次）
+
+```bash
+envtools init
+```
+
+自动识别 shell 并把 hook 注入 `~/.bashrc` / `~/.zshrc` / `~/.config/fish/config.fish` / PowerShell profile。重启终端后生效。
+
+> 已注入过则跳过；Windows GUI 首次启动也会自动注入 PowerShell hook。
+
+---
 
 ## 快速开始
 
 ```bash
-# 编译安装
-cargo install --path crates/cli
+# 创建一个环境
+envtools group create local-fullstack -d "本地全栈开发" -p 10
 
-# 初始化（自动注入 shell hook）
-envtools init
+# 环境变量（PATH 前置用 + 前缀，追加用 +=）
+envtools set local-fullstack API_URL=http://api.local
+envtools set local-fullstack +PATH=/opt/local/bin
 
-# 创建环境并添加变量
-envtools group create java -d "Java 17" -p 10
-envtools set java JAVA_HOME=/usr/lib/jvm/java-17 +PATH=/usr/lib/jvm/java-17/bin
+# 同一个环境里加域名映射
+envtools hosts add local-fullstack 127.0.0.1 api.local
+envtools hosts add local-fullstack 127.0.0.1 db.local
 
-# 启用（所有终端立即生效）
-envtools enable java
+# 启用：变量立即生效；hosts 需同步到系统文件（要管理员权限）
+envtools enable local-fullstack
+sudo envtools hosts sync
 
-# 同一个环境里同时添加环境变量和域名映射
-envtools hosts add java 127.0.0.1 api.local
-envtools hosts add java 127.0.0.1 db.local
-envtools enable java
-envtools hosts sync  # 需要管理员权限
+# 验证
+echo $API_URL          # → http://api.local
+getent hosts api.local # → 127.0.0.1 api.local
 
-# 快速复制一个环境（副本默认未启用）
-envtools group duplicate java java-staging
-
-# 创建场景（Profile）
-envtools profile create fullstack-dev -g java
-envtools profile activate fullstack-dev  # 一键启用所有关联环境
+# 复制一份做预发
+envtools group duplicate local-fullstack local-fullstack-staging
 ```
 
-## 架构
+完整命令参考见 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)。
 
-DDD 分层设计 + TDD 驱动开发，详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+---
+
+## GUI
+
+![界面示意：左侧环境列表，右侧「域名映射 / 环境变量」双标签页](docs/images/gui.png)
+
+- 左侧：环境列表，悬停出现复制 / 删除，开关即时启用/禁用
+- 右侧：`域名映射` 与 `环境变量` 两个标签页，分别管理同一环境的两类内容
+- 设置：主题（跟随系统 / 浅色 / 深色）与语言（English / 中文）
+- 托盘：常驻后台，快速切换环境
+
+---
+
+## 工作原理
+
+```
+envtools enable <env>
+   ├─ config.toml 标记 active = true
+   ├─ 合并所有已启用环境（按优先级）
+   └─ 写出状态文件 ~/.envtools/active.env / .fish / .ps1
+              │
+              ▼
+已打开的终端（每次提示符）
+   ├─ 比较状态文件 mtime
+   ├─ 有变化：先还原上一轮托管的键（保留原始值）
+   └─ source 状态文件 → 新值生效
+```
+
+hook 的常态开销是**一次 `stat` 调用**，文件未变则不做任何事。
+
+---
 
 ## 文档
 
-- [架构设计](docs/ARCHITECTURE.md)
-- [用户指南](docs/USER_GUIDE.md)
-- [Hosts & Profile 功能说明](docs/HOSTS_PROFILE.md)
+| 文档 | 内容 |
+|---|---|
+| [用户指南](docs/USER_GUIDE.md) | 完整使用说明与 CLI 参考 |
+| [架构设计](docs/ARCHITECTURE.md) | 分层架构、领域模型、数据流 |
+| [Hosts 与 Profile](docs/HOSTS_PROFILE.md) | 两大功能专题 |
+| [开发手册](docs/DEVELOPMENT.md) | 构建、测试、二次开发 |
+| [贡献指南](CONTRIBUTING.md) | 分支、提交、PR 与评审流程 |
+| [CI/CD](docs/githubAction.md) | 流水线说明 |
 
-## 开发
+AI 协作上下文见 [AGENTS.md](AGENTS.md)。
 
-```bash
-# 运行测试
-cargo test --workspace
+---
 
-# 构建 CLI
-cargo build --release -p envtools-cli
+## 支持的平台
 
-# 构建 GUI (需要 Node.js)
-npm install
-npm run build
-cd src-tauri && cargo build --release
-```
+| 平台 | 架构 |
+|---|---|
+| Linux | x86_64 / aarch64 |
+| macOS | x86_64 / aarch64 |
+| Windows | x86_64 / aarch64 |
+
+---
+
+## 已知限制
+
+- **PowerShell 集成未经真机验证**：当前代码在 Linux 上开发，PowerShell hook 与 `write_powershell` 仅有代码级实现，未在 Windows 上实机测试。Windows 用户请先在小范围验证。
+- 状态文件按**秒级 mtime** 判断变更，同一秒内连续修改可能不触发即时刷新。
+- `hosts sync` 需要管理员权限；Linux 通过 `pkexec` 提权，需要桌面环境提供 polkit agent。
+
+---
+
+## 参与贡献
+
+欢迎 Issue 与 PR。开始前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。提交信息受钩子校验，格式为 `<类型>(<信息位>): <描述>`。
+
+---
 
 ## License
 
-MIT
+[MIT](LICENSE)

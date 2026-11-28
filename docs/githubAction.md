@@ -1,175 +1,196 @@
-# GitHub Actions 自动化工作流
+# CI/CD 流水线
 
-本项目配置了一套完整的 GitHub 自动化体系，涵盖 CI、PR 审查、安全审计、依赖管理和发布全流程。
+本项目使用四个 GitHub Actions workflow 覆盖持续集成、PR 审查、安全审计与仓库维护。所有流水线定义在 `.github/workflows/`。
 
 ---
 
-## 工作流总览
+## 1. 流水线总览
 
 ```
-代码推送 / PR
-  ├── CI          → 格式检查 + Lint + 三平台测试
-  ├── PR Review   → Clippy 行内审查 + 格式建议 + PR 体量标签
-  └── Security    → cargo-audit 漏洞扫描 (依赖变更时)
+PR 打开/更新
+  ├── CI          → fmt · clippy · 三平台测试 · 构建验证
+  └── PR Review   → Clippy 行内评论 · 格式建议 · 体量标签
+
+main 分支代码变更（改依赖时）
+  └── Security    → cargo-audit 漏洞扫描
 
 定时任务
-  ├── Security    → 每周一扫描依赖漏洞
-  ├── Dependabot  → 每周一检测 Cargo/Actions 依赖更新 → 自动发起 PR
-  └── Stale       → 每周日清理过期 Issue/PR
+  ├── Security    → 每周一 08:00 UTC 扫描依赖漏洞
+  ├── Dependabot  → 每周一检测 Cargo / npm / Actions 依赖更新
+  └── Stale       → 每周日清理长期无响应的 Issue/PR
 
-Tag 推送 (v*)
-  └── Release     → 6 架构并行构建 → 打包 → 创建 GitHub Release
+推送 v* 标签
+  └── CI          → 6 目标并行构建 → 打包 → 生成校验和 → 创建 Release
 ```
 
 ---
 
-## 1. CI 工作流
+## 2. `ci.yml` — 主流水线
 
-**文件**: `.github/workflows/ci.yml`  
-**触发**: 向 `main` 分支推送代码或发起 PR
+**触发**
 
-| Job | 运行环境 | 执行内容 |
-|-----|---------|---------|
-| **check** | ubuntu-latest | `cargo fmt --check` 格式检查 + `cargo clippy -D warnings` 静态分析 |
-| **test** | ubuntu / macOS / Windows | `cargo test --workspace` 全工作空间测试 |
+| 事件 | 条件 |
+|---|---|
+| `pull_request` | 目标分支为 `main` |
+| `push` | 仅 `v*` 标签（普通 push 不触发，用于发布） |
 
-`test` 依赖 `check` 通过后才会执行，三个平台并行运行（`fail-fast: false`）。
+**并发**：同 workflow + 同 ref 只保留最新一次运行，旧的自动取消。
 
----
-
-## 2. PR 自动审查
-
-**文件**: `.github/workflows/pr-review.yml`  
-**触发**: PR 被创建、同步或重新打开时
-
-| Job | 功能 |
-|-----|------|
-| **clippy-review** | 使用 [clippy-action](https://github.com/giraffate/clippy-action) 将 Clippy 警告作为 PR Review 评论直接标注在代码行上 |
-| **fmt-review** | 使用 [reviewdog](https://github.com/reviewdog/action-suggester) 将格式化修正作为 PR 建议提交 |
-| **size-label** | 根据 PR 改动行数自动打标签（XS/S/M/L/XL），帮助审查者快速评估工作量 |
-
-**效果**: 每个 PR 会自动收到 Clippy 和格式化的行内审查评论，无需人工触发。
-
----
-
-## 3. 安全审计
-
-**文件**: `.github/workflows/security-audit.yml`  
-**触发**:
-- `Cargo.toml` 或 `Cargo.lock` 变更时（push 到 main）
-- 每周一 08:00 UTC 定时扫描
-
-使用 [rustsec/audit-check](https://github.com/rustsec/audit-check) 检测依赖中的已知漏洞，发现问题会自动创建 Issue。
-
----
-
-## 4. Dependabot 依赖管理
-
-**文件**: `.github/dependabot.yml`
-
-| 生态系统 | 频率 | 策略 |
-|---------|------|------|
-| **Cargo** (Rust 依赖) | 每周一 | minor/patch 合并为一个 PR，最多 5 个开放 PR |
-| **GitHub Actions** | 每周一 | 独立 PR，最多 3 个开放 PR |
-
-Dependabot 会自动检测依赖更新并发起 PR，PR 标签为 `dependencies` + `automated`（Cargo）或 `ci` + `automated`（Actions），**等待你审核后合入**。
-
----
-
-## 5. Stale 管理
-
-**文件**: `.github/workflows/stale.yml`  
-**触发**: 每周日定时运行
-
-| 类型 | 无活动标记时间 | 自动关闭时间 | 豁免标签 |
-|------|-------------|------------|---------|
-| Issue | 60 天 | +14 天 | `pinned`, `in-progress` |
-| PR | 30 天 | +14 天 | `pinned`, `in-progress` |
-
-被标记 `stale` 的 Issue/PR 会收到提醒消息，如有回复或移除标签则重置计时。
-
----
-
-## 6. Release 多架构构建
-
-**文件**: `.github/workflows/release.yml`  
-**触发**: 推送 `v*` 格式的 Git 标签
-
-### 构建矩阵
-
-| 目标 (target) | 操作系统 | 架构 | 打包格式 | 构建方式 |
-|--------------|---------|------|---------|---------|
-| `x86_64-unknown-linux-gnu` | Linux | x64 | `.tar.gz` | cargo |
-| `aarch64-unknown-linux-gnu` | Linux | ARM64 | `.tar.gz` | cross |
-| `x86_64-apple-darwin` | macOS | x64 (Intel) | `.tar.gz` | cargo |
-| `aarch64-apple-darwin` | macOS | ARM64 (Apple Silicon) | `.tar.gz` | cargo |
-| `x86_64-pc-windows-msvc` | Windows | x64 | `.zip` | cargo |
-| `aarch64-pc-windows-msvc` | Windows | ARM64 | `.zip` | cargo |
-
-### 产出物
+### 2.1 Job 依赖图
 
 ```
-envtools-x86_64-unknown-linux-gnu.tar.gz
-envtools-aarch64-unknown-linux-gnu.tar.gz
-envtools-x86_64-apple-darwin.tar.gz
-envtools-aarch64-apple-darwin.tar.gz
-envtools-x86_64-pc-windows-msvc.zip
-envtools-aarch64-pc-windows-msvc.zip
+test ──┐
+       ├──→ build ──→ release
+lint ──┘
+```
+
+### 2.2 `test`
+
+矩阵：`ubuntu-latest` / `macos-latest` / `windows-latest`，`fail-fast: false`（一个平台失败不影响其他）。
+
+执行：`cargo test --workspace`（97 个测试）。
+
+> `src-tauri` 在 workspace 中被 `exclude`，因此不在此处编译。
+
+### 2.3 `lint`
+
+单跑 `ubuntu-latest`：
+
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace -- -D warnings
+```
+
+任何警告视为失败。
+
+### 2.4 `build`
+
+矩阵覆盖 6 个目标：
+
+| platform | arch | runner | rust_target |
+|---|---|---|---|
+| linux | x86_64 | ubuntu-latest | `x86_64-unknown-linux-gnu` |
+| linux | aarch64 | ubuntu-24.04-arm64 | `aarch64-unknown-linux-gnu` |
+| macos | x86_64 | macos-13 | `x86_64-apple-darwin` |
+| macos | aarch64 | macos-latest | `aarch64-apple-darwin` |
+| windows | x86_64 | windows-latest | `x86_64-pc-windows-msvc` |
+| windows | aarch64 | windows-latest | `aarch64-pc-windows-msvc` |
+
+步骤：
+
+1. 安装 Rust 与系统依赖（Linux 装 GTK/WebKit）
+2. 安装 Node.js 并 `npm ci`
+3. 构建 CLI
+4. 将 CLI 复制为 Tauri sidecar（`src-tauri/binaries/envtools-<target>`）
+5. `tauri build` 生成安装包
+6. 打包 CLI 为 `tar.gz`（Unix）/ `zip`（Windows）
+7. 上传两类 artifact：`installer-<platform>-<arch>`、`cli-<platform>-<arch>`
+
+### 2.5 `release`
+
+依赖 `build` 全部成功，仅在推送 `v*` 标签时实际产出：
+
+1. 下载全部 artifact
+2. 生成 `sha256sums.txt`
+3. 用 `softprops/action-gh-release` 创建 GitHub Release 并附上安装包与 CLI 产物
+
+---
+
+## 3. `pr-review.yml` — PR 自动审查
+
+**触发**：PR `opened` / `synchronize` / `reopened`。
+
+| Job | 工具 | 作用 |
+|---|---|---|
+| `clippy-review` | `giraffate/clippy-action` | 把 Clippy 警告以行内评论贴到 diff 对应行 |
+| `fmt-review` | `reviewdog/action-suggester` | 把 rustfmt 修正作为可一键应用的代码建议 |
+| `size-label` | `CodelyTV/pr-size-labeler` | 按改动行数打 XS / S / M / L / XL 标签 |
+
+审查者会先看体量标签决定评审深度；行内评论可直接在 PR 页面处理。
+
+---
+
+## 4. `security-audit.yml` — 依赖安全
+
+**触发**
+
+- `main` 分支上 `**/Cargo.toml` 或 `**/Cargo.lock` 变更
+- 每周一 08:00 UTC 定时
+
+工具：`rustsec/audit-check`。发现已知漏洞（RUSTSEC 公告）时自动创建 Issue。
+
+---
+
+## 5. `dependabot.yml` — 依赖更新
+
+| 生态 | 目录 | 频率 | 开放 PR 上限 | 策略 |
+|---|---|---|---|---|
+| Cargo | `/` | 每周一 | 5 | minor + patch 合并为一个 PR |
+| npm | `/` | 每周一 | 3 | 按 dependabot 默认 |
+
+Dependabot 自动发起 PR，等待人工审核合入，不会自动合并。
+
+---
+
+## 6. `stale.yml` — 过期清理
+
+**触发**：每周日 00:00 UTC。
+
+| 类型 | 无活动天数 | 关闭前宽限 | 豁免标签 |
+|---|---|---|---|
+| Issue | 60 | 14 | `pinned`、`in-progress` |
+| PR | 30 | 14 | `pinned`、`in-progress` |
+
+被标记 `stale` 后收到提醒；回复或移除标签会重置计时。
+
+---
+
+## 7. 发布流程
+
+```bash
+# 1. 确保 main 绿
+git checkout main && git pull
+
+# 2. 同步三处版本号（必须一致）
+#    Cargo.toml [workspace.package].version
+#    package.json version
+#    src-tauri/tauri.conf.json version
+
+# 3. 打标签并推送
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+推送后 `ci.yml` 自动执行：测试 → lint → 6 目标构建 → 创建 Release。
+
+### 产物清单
+
+```
+installer-linux-x86_64            # .deb / .AppImage / .rpm
+installer-linux-aarch64
+installer-macos-x86_64            # .dmg
+installer-macos-aarch64
+installer-windows-x86_64          # .msi / .exe
+installer-windows-aarch64
+cli-linux-x86_64.tar.gz
+cli-linux-aarch64.tar.gz
+cli-macos-x86_64.tar.gz
+cli-macos-aarch64.tar.gz
+cli-windows-x86_64.zip
+cli-windows-aarch64.zip
 sha256sums.txt
 ```
 
 ---
 
-## Issue / PR 模板
-
-| 模板 | 文件 | 用途 |
-|------|------|------|
-| Bug Report | `.github/ISSUE_TEMPLATE/bug_report.yml` | 结构化 Bug 报告（含系统、版本、复现步骤） |
-| Feature Request | `.github/ISSUE_TEMPLATE/feature_request.yml` | 功能建议（含动机、方案、备选） |
-| PR Template | `.github/pull_request_template.md` | PR 提交规范（变更类型、关联 Issue、自查清单） |
-
----
-
-## 使用方式
-
-### 日常开发
+## 8. 本地复现 CI 检查
 
 ```bash
-git push origin main          # 触发 CI
+cargo fmt --all -- --check
+cargo clippy --workspace -- -D warnings
+cargo test --workspace
+npx tsc --noEmit && npm run build     # 前端
+cd src-tauri && cargo build           # GUI 后端
 ```
 
-### 发版
-
-```bash
-git tag v0.1.0
-git push origin v0.1.0        # 触发 6 架构构建 + GitHub Release
-```
-
-### 用户安装
-
-**Linux / macOS:**
-
-```bash
-tar xzf envtools-<target>.tar.gz
-sudo mv envtools /usr/local/bin/
-```
-
-**Windows:** 解压 `.zip` 后将 `envtools.exe` 所在目录添加到系统 `PATH`。
-
----
-
-## 依赖的 GitHub Actions
-
-| Action | 用途 |
-|--------|-----|
-| [actions/checkout@v4](https://github.com/actions/checkout) | 拉取代码 |
-| [dtolnay/rust-toolchain@stable](https://github.com/dtolnay/rust-toolchain) | 安装 Rust 工具链 |
-| [Swatinem/rust-cache@v2](https://github.com/Swatinem/rust-cache) | 缓存编译产物 |
-| [giraffate/clippy-action@v1](https://github.com/giraffate/clippy-action) | Clippy PR 行内审查 |
-| [reviewdog/action-suggester@v1](https://github.com/reviewdog/action-suggester) | 格式化修正建议 |
-| [CodelyTV/pr-size-labeler@v1](https://github.com/CodelyTV/pr-size-labeler) | PR 体量标签 |
-| [rustsec/audit-check@v2](https://github.com/rustsec/audit-check) | 安全漏洞审计 |
-| [actions/stale@v9](https://github.com/actions/stale) | 过期 Issue/PR 管理 |
-| [softprops/action-gh-release@v2](https://github.com/softprops/action-gh-release) | 创建 GitHub Release |
-| [actions/upload-artifact@v4](https://github.com/actions/upload-artifact) | 上传构建产物 |
-| [actions/download-artifact@v4](https://github.com/actions/download-artifact) | 下载构建产物 |
+CI 与本地唯一的差异是平台矩阵；Linux 上的通过不代表 Windows / macOS 通过。

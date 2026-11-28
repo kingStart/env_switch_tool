@@ -1,172 +1,269 @@
-# EnvTools 架构文档
+# 架构设计
 
-## 概述
+## 1. 概述
 
-EnvTools 是一个跨平台环境变量分组切换工具，支持 CLI 和 GUI 双模式，通过 Shell Hook 机制实现已打开终端实时生效。
+EnvTools 采用 DDD 分层 + TDD 驱动。核心目标：把「一套开发环境」建模为可启停、可叠加、可还原的状态，并让已打开的终端无需重启即可感知变化。
 
-**技术栈**: Rust + Tauri v2 + React + TailwindCSS
-
-**架构模式**: DDD (Domain-Driven Design) 分层 + TDD (Test-Driven Development)
-
----
-
-## DDD 分层架构
-
-```
-Interface Layer ──→ Application Layer ──→ Domain Layer ←── Infrastructure Layer
-(CLI, Tauri GUI)    (Use Cases)           (纯业务逻辑)     (TOML, Registry, File IO)
-```
-
-### 依赖规则
-
-- **Domain** 层零外部依赖，仅定义 trait (Port)
-- **Infrastructure** 实现 Domain 的 trait（依赖倒置）
-- **Application** 编排 Domain 对象，协调 Infrastructure
-- **Interface** 调用 Application Use Cases
-
-### 层级职责
-
-| 层 | 目录 | 职责 |
-|----|------|------|
-| Domain | `crates/domain/` | 聚合根、值对象、领域服务、Repository Trait、领域事件 |
-| Application | `crates/application/` | Use Case 编排、DTO、Port 定义 |
-| Infrastructure | `crates/infrastructure/` | TOML 持久化、平台 Adapter、State Writer、Hosts 文件操作、跨平台提权 |
-| Interface/CLI | `crates/cli/` | CLI 参数解析、命令路由 |
-| Interface/GUI | `src-tauri/` + `src/` | Tauri IPC Commands、React 前端 |
+| 项 | 值 |
+|---|---|
+| 语言 | Rust 2021 |
+| 前端 | React 19 + TypeScript + Tailwind + Vite |
+| GUI 框架 | Tauri v2 |
+| 架构模式 | DDD 分层 + Port/Adapter |
+| 版本 | 0.1.0（workspace 统一管理） |
 
 ---
 
-## 领域模型
+## 2. 分层
 
-### 核心概念
+```
+                 ┌──────────────┐
+                 │  Interface   │  crates/cli · src-tauri + src
+                 └──────┬───────┘
+                        │ 调用
+                 ┌──────▼───────┐
+                 │ Application  │  Use Case · DTO · Port
+                 └──────┬───────┘
+                        │ 依赖
+     ┌──────────────────▼──────────────────┐
+     │              Domain                  │  聚合根 · 值对象 · 领域服务 · Repository trait
+     └──────────────────▲──────────────────┘
+                        │ 实现 trait
+                 ┌──────┴───────┐
+                 │Infrastructure│  TOML · StateWriter · Hosts · Elevation
+                 └──────────────┘
+```
 
-- **ManagedGroup (Aggregate Root)**: 可管理的组（环境变量组或 Hosts 域名映射组），可启用/禁用
-- **GroupKind (Value Object)**: 组类型枚举 — `Env`（环境变量）或 `Hosts`（域名映射）
-- **EnvVariable (Value Object)**: 单个 key=value 环境变量，含 PathMode
-- **HostsEntry (Value Object)**: 单条 IP-hostname 映射，带格式校验
-- **Profile (Aggregate Root)**: 场景——绑定多个组名，一键激活/停用
-- **Priority (Value Object)**: 优先级，冲突解决时高优先级胜出
-- **GroupPolicy (Domain Service)**: 跨 Group 合并策略（PATH prepend/append、冲突解决）
-- **DomainEvent**: GroupEnabled / GroupDisabled / VariableAdded 等
+依赖方向严格单向：`domain ← application ← infrastructure ← interface`。反向依赖视为架构违规。
 
-### PathMode 语义
-
-| Mode | 行为 |
-|------|------|
-| Override | 直接覆盖变量值 |
-| Prepend | 将值前置到已有值，用路径分隔符连接 |
-| Append | 将值追加到已有值 |
+| 层 | crate | 职责 | 外部依赖 |
+|---|---|---|---|
+| Domain | `envtools-domain` | 聚合根、值对象、领域服务、`GroupRepository` / `ProfileRepository` / `SystemEnvRepository` trait、领域事件 | 仅 `thiserror`、`chrono` |
+| Application | `envtools-application` | 6 个 Use Case、DTO、`StateFileWriter` / `HostsFileWriter` / `ElevationService` Port | domain |
+| Infrastructure | `envtools-infrastructure` | `TomlGroupRepository`、`FileStateWriter`、`SystemHostsFileWriter`、`PlatformElevationService`、平台 env adapter | domain、application |
+| Interface | `envtools-cli`、`src-tauri` | clap 命令路由、Tauri IPC、React UI | 全部 |
 
 ---
 
-## 数据流
+## 3. 领域模型
 
-### 启用分组流程
+### 3.1 聚合根 `ManagedGroup`
 
-```
-用户执行 `envtools enable java-dev`
-    │
-    ├─→ CLI 解析参数
-    ├─→ EnableGroupUseCase.execute("java-dev")
-    │       ├─→ GroupRepository.find_by_name("java-dev")
-    │       ├─→ EnvGroup.enable() → emit GroupEnabled event
-    │       ├─→ GroupRepository.save(group)
-    │       └─→ SyncEnvironmentUseCase.execute()
-    │               ├─→ GroupRepository.find_active()
-    │               ├─→ GroupPolicy::resolve(active_groups)
-    │               ├─→ StateFileWriter.write_bash(resolved)
-    │               ├─→ StateFileWriter.write_powershell(resolved)
-    │               └─→ StateFileWriter.write_fish(resolved)
-    │
-    └─→ 生成 ~/.envtools/active.env, active.ps1, active.fish
+一个具名的「环境」。**同时**持有环境变量与 hosts 映射——两者互不排斥。
+
+```rust
+pub struct ManagedGroup {
+    name: String,
+    description: String,
+    kind: GroupKind,              // 兼容字段，不参与任何业务判断
+    variables: Vec<EnvVariable>,
+    hosts_entries: Vec<HostsEntry>,
+    active: bool,
+    priority: Priority,
+    events: Vec<DomainEvent>,
+}
 ```
 
-### Shell Hook 实时生效
+关键行为：
 
+| 方法 | 语义 |
+|---|---|
+| `add_variable(v)` | 同 key 存在则替换（发出 `VariableUpdated`），否则追加（`VariableAdded`） |
+| `add_hosts_entry(e)` | 同 hostname 存在则替换，否则追加 |
+| `enable()` / `disable()` | 幂等；状态未变则不产生事件 |
+| `duplicate(name)` | 复制描述、kind、优先级、全部变量与映射；**副本恒为 inactive** |
+
+### 3.2 值对象
+
+| 类型 | 说明 |
+|---|---|
+| `EnvVariable` | `key` + `value` + `path_mode`；校验 key 非空、格式合法 |
+| `PathMode` | `Override` / `Prepend` / `Append` |
+| `HostsEntry` | `ip` + `hostname`；校验 IP 格式与 hostname 合法性 |
+| `Priority` | `u32`；冲突解决时数值大者胜出 |
+| `GroupKind` | `Env` / `Hosts`——**仅用于向后兼容读写，不再限制内容** |
+
+> 历史说明：早期版本用 `kind` 区分「变量组」与「hosts 组」，二者互斥。现已统一为单一环境模型，`kind` 保留在配置文件中以免破坏旧配置，读取后不参与任何逻辑分支。
+
+### 3.3 `Profile`（聚合根）
+
+```rust
+pub struct Profile { name, description, groups: Vec<String> }
 ```
-已打开终端: 用户按回车
-    │
-    └─→ Shell prompt 触发 hook
-            ├─→ 检查 active.env mtime
-            ├─→ 如变更: unset 旧变量
-            └─→ source 新的 active.env → 环境变量生效
+
+激活 = 逐个 enable 其成员环境；停用 = 逐个 disable。**叠加语义**：不影响非成员环境的启用状态。
+
+### 3.4 领域服务 `GroupPolicy`
+
+`GroupPolicy::resolve(groups, sep) -> ResolvedEnvironment`
+
+按 `priority` 升序处理（高优先级后写入，覆盖先前的值）：
+
+1. `Override` → 直接写入 `variables`，并记入 `overridden`
+2. `Prepend` / `Append` → 累积到独立的段列表
+3. 段列表合并回 `variables`；无显式 Override 时以 `${KEY}` 占位（运行时展开）
+
+输出的 `ResolvedEnvironment`：
+
+```rust
+pub struct ResolvedEnvironment {
+    pub variables: HashMap<String, String>,          // 最终值
+    pub managed_keys: Vec<String>,                   // 本轮托管的键
+    pub compositions: HashMap<String, ValueComposition>, // 每个键由哪些段拼成
+}
+
+pub struct ValueComposition {
+    pub prepends: Vec<String>,
+    pub appends: Vec<String>,
+    pub uses_existing: bool,   // 是否基于变量的当前值构建
+}
 ```
+
+`compositions` 的存在是为了让 **shell 写出器生成原生列表操作**，而不是依赖字符串插值——后者在 fish 中会直接语法错误，在 zsh 中分词行为不一致。
 
 ---
 
-## 跨平台支持
+## 4. 数据流
 
-| 平台 | Shell Hook | 系统级持久化 | 广播 |
-|------|-----------|-------------|------|
-| Windows | PowerShell prompt hook | Registry `HKCU\Environment` | WM_SETTINGCHANGE |
-| Linux | bash PROMPT_COMMAND / zsh precmd | ~/.profile.d/envtools.sh | 无（依赖 hook） |
-| macOS | zsh precmd / fish prompt | launchctl setenv + profile | 无（依赖 hook） |
-
----
-
-## 项目结构
+### 4.1 启用环境
 
 ```
-env_tools/
-├── Cargo.toml                    # Workspace 根
-├── crates/
-│   ├── domain/                   # Domain Layer
-│   │   └── src/
-│   │       ├── model/            # EnvGroup, EnvVariable, Priority
-│   │       ├── service/          # GroupPolicy
-│   │       ├── repository.rs     # Trait 定义
-│   │       ├── event.rs          # 领域事件
-│   │       └── error.rs          # 错误类型
-│   ├── application/              # Application Layer
-│   │   └── src/
-│   │       ├── use_case/         # EnableGroup, DisableGroup, ManageGroup, ExportImport, Sync
-│   │       ├── dto.rs            # 数据传输对象
-│   │       └── port.rs           # StateFileWriter trait
-│   ├── infrastructure/           # Infrastructure Layer
-│   │   └── src/
-│   │       ├── persistence/      # TomlGroupRepository
-│   │       ├── platform/         # Windows/Linux/macOS adapters
-│   │       └── shell/            # StateWriter, HookGenerator
-│   └── cli/                      # Interface Layer - CLI
-│       └── src/
-│           ├── main.rs           # clap 入口
-│           └── commands/         # 命令实现
-├── src-tauri/                    # Interface Layer - Tauri GUI 后端
-│   └── src/
-│       ├── lib.rs                # App setup + tray
-│       ├── commands.rs           # IPC handlers
-│       └── tray.rs               # 系统托盘
-├── src/                          # React 前端
-│   ├── App.tsx
-│   └── components/
-├── .github/workflows/ci.yml      # CI/CD
-└── docs/                          # 文档
+envtools enable <name>
+  → EnableGroupUseCase::execute
+      ├─ repo.find_by_name → group.enable() → repo.save
+      └─ SyncEnvironmentUseCase::execute
+            ├─ repo.find_active
+            ├─ GroupPolicy::resolve(active, ":")
+            └─ FileStateWriter
+                  ├─ write_bash   → ~/.envtools/active.env
+                  ├─ write_powershell → active.ps1
+                  ├─ write_fish   → active.fish
+                  └─ write_system_env（仅 Windows：写注册表 + 广播）
 ```
 
+### 4.2 已打开的终端如何感知
+
+```
+用户按回车 → 提示符触发 hook
+  ├─ stat 状态文件 mtime
+  ├─ 未变 → 直接返回（常态路径，一次系统调用）
+  └─ 已变 →
+       ├─ 还原上一轮托管的键（有原值则还原，无原值则 unset）
+       ├─ 首次托管某键时记录其原始值
+       └─ source 状态文件
+```
+
+### 4.3 禁用与还原
+
+禁用后重新解析，托管键集合可能为空。hook 依据上一轮记录的 `__ENVTOOLS_ORIG_<KEY>` 把变量还原到**被接管前的值**。
+
+这是本项目最关键的语义：**禁用不等于清空**。若简单 `unset PATH`，用户的 shell 会立刻失去 `PATH`，连 `bash` 都找不到。
+
 ---
 
-## 测试策略 (TDD)
+## 5. Shell 集成
 
-| 层级 | 数量 | 类型 | 工具 |
-|------|------|------|------|
-| Domain | 27 | 单元测试 | proptest |
-| Application | 10 | Mock 驱动 | RwLock mock |
-| Infrastructure | 11 | 集成测试 | tempfile |
-| CLI E2E | 11 | 端到端 | assert_cmd + predicates |
-| **合计** | **59** | | |
+### 5.1 状态文件格式
+
+**bash / zsh**（`active.env`）：
+
+```bash
+__ENVTOOLS_MANAGED_KEYS="PATH API_URL"
+export API_URL="http://api.local"
+export PATH="/opt/bin:${PATH}"
+```
+
+**fish**（`active.fish`）——注意无字符串插值：
+
+```fish
+# __ENVTOOLS_INCOMING_KEYS API_URL PATH
+set -gx __ENVTOOLS_MANAGED_KEYS API_URL PATH
+set -gx API_URL "http://api.local"
+set -gx PATH /opt/bin $PATH
+```
+
+**PowerShell**（`active.ps1`）：
+
+```powershell
+# __ENVTOOLS_INCOMING_KEYS API_URL,PATH
+$env:__ENVTOOLS_MANAGED_KEYS = "API_URL,PATH"
+$env:API_URL = "http://api.local"
+$env:PATH = "/opt/bin;$env:PATH"
+```
+
+### 5.2 hook 触发器
+
+| Shell | 注入位置 | 触发机制 |
+|---|---|---|
+| bash | `~/.bashrc` | `PROMPT_COMMAND` |
+| zsh | `~/.zshrc` | `add-zsh-hook precmd` |
+| fish | `~/.config/fish/config.fish` | `--on-event fish_prompt` |
+| PowerShell | `$PROFILE` | 包装 `prompt` 函数 |
+
+标记：`# >>> envtools hook >>>` … `# <<< envtools hook <<<`，重复注入时跳过。
+
+### 5.3 跨 shell 不变量
+
+| 不变量 | 原因 |
+|---|---|
+| 原始值必须可还原 | 否则禁用会摧毁 `PATH` |
+| fish 用 `set -gx K v $K` / `set -ga K v` | `"${PATH}"` 在 fish 中是语法错误，且会中断整个文件的执行 |
+| zsh 需 `setopt localoptions shwordsplit` | zsh 默认不对未加引号的展开分词 |
+| zsh 用 `eval` 间接取值 | `${VAR_$x}` 触发 bad substitution |
+| 状态文件带键清单标记 | hook 据此判断本轮要托管哪些键，才能正确还原 |
 
 ---
 
-## 关键依赖
+## 6. 跨平台
+
+| 平台 | 持久化 | 提权 |
+|---|---|---|
+| Windows | 注册表 `HKCU\Environment` + `WM_SETTINGCHANGE` 广播 | `Start-Process -Verb RunAs`（UAC） |
+| Linux | 状态文件 + shell hook | `pkexec`（polkit） |
+| macOS | 状态文件 + shell hook | `osascript` with administrator privileges |
+
+hosts 文件路径：Windows `C:\Windows\System32\drivers\etc\hosts`，其余 `/etc/hosts`。
+
+> `crates/infrastructure/src/platform/{windows,linux,macos}.rs` 提供系统级环境持久化适配器（`SystemEnvRepository`）；当前主流程依赖状态文件 + hook，该适配器作为可选的持久化后端保留。
+
+---
+
+## 7. 测试策略
+
+| 层 | 位置 | 方式 | 数量 |
+|---|---|---|---|
+| Domain | `crates/domain/tests/*.rs` | 纯领域逻辑，无 mock | 50 |
+| Application | `crates/application/src/tests.rs` | 内存 mock Repository / Writer | 14 |
+| Infrastructure | `crates/infrastructure/tests/*.rs` | `tempfile` 真实文件读写 | 19 |
+| CLI | `crates/cli/tests/cli_test.rs` | `assert_cmd` 真实进程 | 14 |
+| **合计** | | | **97** |
+
+单元测试无法覆盖的部分（见 [开发手册 §5.3](DEVELOPMENT.md#53-真机验证不能只靠单元测试的部分)）需真机验证：shell hook 的实际生效与还原、`PATH` 完整性、真实 `/etc/hosts` 解析。
+
+---
+
+## 8. 关键依赖
 
 | Crate | 用途 |
-|-------|------|
-| clap | CLI 参数解析 |
-| serde + toml | 配置序列化 |
-| serde_json | Export/Import 格式 |
-| winreg + windows | Windows Registry |
-| tauri v2 | GUI 框架 |
-| thiserror | 错误类型 |
-| dirs | 跨平台路径 |
-| tempfile | 测试隔离 |
-| assert_cmd | CLI E2E 测试 |
+|---|---|
+| `clap` | CLI 参数解析 |
+| `serde` / `toml` | 配置序列化 |
+| `serde_json` | 导入导出 |
+| `thiserror` | 错误类型 |
+| `dirs` | 跨平台路径 |
+| `tauri` v2 | GUI 框架 |
+| `winreg` / `windows` | Windows 注册表与广播（仅 Windows） |
+| `tempfile` | 测试隔离 |
+| `assert_cmd` | CLI E2E |
+| `proptest` | Domain 值对象属性测试 |
+
+---
+
+## 9. 已知设计取舍
+
+| 取舍 | 理由 | 代价 |
+|---|---|---|
+| 用状态文件 mtime 而非进程间通信 | 零依赖、跨 shell 通用 | 秒级精度，同一秒内连续改动可能漏检 |
+| `kind` 保留但不使用 | 不破坏旧配置 | 配置中出现冗余字段 |
+| GUI 侧边直接操作开关 | 交互直观 | 需额外的详情刷新机制避免徽章与实际状态不一致 |
+| Domain 不引入 serde | 保持纯逻辑 | Infrastructure 需维护独立的持久化结构 |
