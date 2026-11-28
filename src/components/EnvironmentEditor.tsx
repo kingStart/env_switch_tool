@@ -260,7 +260,7 @@ export const EnvironmentEditor = memo(function EnvironmentEditor({ groupName, re
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-750">
+                  <tr className="border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-800">
                     <th className="text-left px-4 py-2.5 text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider">{messages.ip_address}</th>
                     <th className="text-left px-4 py-2.5 text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider">{messages.hostname}</th>
                     <th className="w-12"></th>
@@ -353,7 +353,7 @@ export const EnvironmentEditor = memo(function EnvironmentEditor({ groupName, re
             ) : (
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-750">
+                  <tr className="border-b border-slate-100 dark:border-gray-700 bg-slate-50/50 dark:bg-gray-800">
                     <th className="text-left px-4 py-2.5 text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider">{messages.key}</th>
                     <th className="text-left px-4 py-2.5 text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider">{messages.value}</th>
                     <th className="text-left px-4 py-2.5 text-[11px] font-semibold text-slate-400 dark:text-gray-500 uppercase tracking-wider w-24">{messages.mode}</th>
