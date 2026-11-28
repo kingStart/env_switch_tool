@@ -1,4 +1,3 @@
-use envtools_domain::error::DomainError;
 use envtools_domain::model::group_kind::GroupKind;
 use envtools_domain::model::hosts_entry::HostsEntry;
 use envtools_domain::model::managed_group::ManagedGroup;
@@ -18,19 +17,80 @@ fn new_hosts_group_has_hosts_kind() {
 }
 
 #[test]
-fn cannot_add_variable_to_hosts_group() {
-    let mut group = ManagedGroup::new_hosts("dns", "");
-    let var = envtools_domain::model::env_variable::EnvVariable::new("KEY", "val").unwrap();
-    let result = group.add_variable(var);
-    assert!(matches!(result, Err(DomainError::InvalidVariableKey(_))));
+fn variables_and_hosts_entries_coexist_in_one_group() {
+    use envtools_domain::model::env_variable::EnvVariable;
+
+    let mut group = ManagedGroup::new("fullstack", "本地全栈");
+    group
+        .add_variable(EnvVariable::new("JAVA_HOME", "/usr/lib/jvm/java-17").unwrap())
+        .unwrap();
+    group
+        .add_hosts_entry(HostsEntry::new("127.0.0.1", "api.local").unwrap())
+        .unwrap();
+
+    assert_eq!(group.variables().len(), 1);
+    assert_eq!(group.hosts_entries().len(), 1);
 }
 
 #[test]
-fn cannot_add_hosts_entry_to_env_group() {
-    let mut group = ManagedGroup::new("env", "");
-    let entry = HostsEntry::new("127.0.0.1", "test.local").unwrap();
-    let result = group.add_hosts_entry(entry);
-    assert!(matches!(result, Err(DomainError::InvalidHostsEntry(_))));
+fn hosts_kind_group_accepts_variables() {
+    use envtools_domain::model::env_variable::EnvVariable;
+
+    let mut group = ManagedGroup::new_hosts("legacy", "");
+    let result = group.add_variable(EnvVariable::new("KEY", "val").unwrap());
+
+    assert!(result.is_ok());
+    assert_eq!(group.variables().len(), 1);
+}
+
+#[test]
+fn env_kind_group_accepts_hosts_entries() {
+    let mut group = ManagedGroup::new("legacy", "");
+    let result = group.add_hosts_entry(HostsEntry::new("127.0.0.1", "test.local").unwrap());
+
+    assert!(result.is_ok());
+    assert_eq!(group.hosts_entries().len(), 1);
+}
+
+#[test]
+fn duplicate_copies_content_and_starts_inactive() {
+    use envtools_domain::model::env_variable::EnvVariable;
+
+    let mut source = ManagedGroup::with_priority("dev", "开发环境", 7);
+    source.enable();
+    source
+        .add_variable(EnvVariable::new("API_URL", "http://dev.local").unwrap())
+        .unwrap();
+    source
+        .add_hosts_entry(HostsEntry::new("127.0.0.1", "api.local").unwrap())
+        .unwrap();
+
+    let copy = source.duplicate("dev-copy");
+
+    assert_eq!(copy.name(), "dev-copy");
+    assert_eq!(copy.description(), "开发环境");
+    assert_eq!(
+        copy.priority(),
+        envtools_domain::model::priority::Priority::new(7)
+    );
+    assert_eq!(copy.variables().len(), 1);
+    assert_eq!(copy.hosts_entries().len(), 1);
+    assert!(
+        !copy.is_active(),
+        "a duplicated environment must start inactive"
+    );
+}
+
+#[test]
+fn duplicate_emits_group_created_event() {
+    use envtools_domain::event::DomainEvent;
+
+    let source = ManagedGroup::new("dev", "");
+    let mut copy = source.duplicate("dev-copy");
+
+    let events = copy.take_events();
+    assert_eq!(events.len(), 1);
+    assert!(matches!(&events[0], DomainEvent::GroupCreated { name } if name == "dev-copy"));
 }
 
 #[test]

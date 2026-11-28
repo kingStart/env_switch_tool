@@ -70,6 +70,8 @@ fn default_path_mode() -> String {
 
 impl GroupEntry {
     fn to_domain(&self) -> ManagedGroup {
+        // `kind` is legacy metadata only: an environment may hold both variables
+        // and hosts entries, so the stored kind must not gate content.
         let kind = GroupKind::parse(&self.kind);
 
         let variables: Vec<EnvVariable> = self

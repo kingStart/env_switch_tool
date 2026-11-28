@@ -105,3 +105,78 @@ fn save_updates_existing_group() {
     assert_eq!(loaded.description(), "new desc");
     assert_eq!(loaded.variables().len(), 1);
 }
+
+#[test]
+fn legacy_env_kind_group_keeps_hosts_entries() {
+    // A config written before environments were unified marks the group as
+    // kind = "env" while also carrying hosts entries. Both must survive loading.
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(
+        &path,
+        r#"
+[[groups]]
+name = "fullstack"
+kind = "env"
+active = true
+priority = 3
+
+[[groups.variables]]
+key = "API_URL"
+value = "http://api.local"
+
+[[groups.hosts_entries]]
+ip = "127.0.0.1"
+hostname = "api.local"
+"#,
+    )
+    .unwrap();
+
+    let repo = TomlGroupRepository::new(&path);
+    let group = repo.find_by_name("fullstack").unwrap().unwrap();
+
+    assert_eq!(group.variables().len(), 1);
+    assert_eq!(group.hosts_entries().len(), 1);
+    assert_eq!(group.hosts_entries()[0].hostname(), "api.local");
+    assert!(group.is_active());
+}
+
+#[test]
+fn save_round_trips_group_with_both_content_kinds() {
+    use envtools_domain::model::hosts_entry::HostsEntry;
+
+    let (_dir, repo) = setup();
+    let mut group = EnvGroup::new("mixed", "两种内容");
+    group
+        .add_variable(EnvVariable::new("PORT", "8080").unwrap())
+        .unwrap();
+    group
+        .add_hosts_entry(HostsEntry::new("10.0.0.2", "db.local").unwrap())
+        .unwrap();
+
+    repo.save(&group).unwrap();
+
+    let loaded = repo.find_by_name("mixed").unwrap().unwrap();
+    assert_eq!(loaded.variables().len(), 1);
+    assert_eq!(loaded.hosts_entries().len(), 1);
+    assert_eq!(loaded.hosts_entries()[0].ip(), "10.0.0.2");
+}
+
+#[test]
+fn duplicate_group_persists_as_inactive_copy() {
+    let (_dir, repo) = setup();
+    let mut source = EnvGroup::new("dev", "源环境");
+    source.enable();
+    source
+        .add_variable(EnvVariable::new("KEY", "val").unwrap())
+        .unwrap();
+    repo.save(&source).unwrap();
+
+    let copy = source.duplicate("dev-copy");
+    repo.save(&copy).unwrap();
+
+    let loaded = repo.find_by_name("dev-copy").unwrap().unwrap();
+    assert!(!loaded.is_active());
+    assert_eq!(loaded.variables().len(), 1);
+    assert_eq!(loaded.description(), "源环境");
+}

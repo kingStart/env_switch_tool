@@ -25,6 +25,12 @@ pub struct AddHostsEntryRequest {
 }
 
 #[derive(Debug, Clone)]
+pub struct DuplicateGroupRequest {
+    pub source_name: String,
+    pub target_name: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct GroupInfo {
     pub name: String,
     pub description: String,

@@ -1,6 +1,8 @@
 use serde::Serialize;
 
-use envtools_application::dto::{AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest};
+use envtools_application::dto::{
+    AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
+};
 use envtools_application::use_case::disable_group::DisableGroupUseCase;
 use envtools_application::use_case::enable_group::EnableGroupUseCase;
 use envtools_application::use_case::export_import::{ExportData, ExportImportUseCase};
@@ -200,6 +202,17 @@ pub fn remove_variable(group_name: String, key: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn duplicate_group(source_name: String, target_name: String) -> Result<(), String> {
+    let r = repo();
+    let uc = ManageGroupUseCase::new(&r);
+    uc.duplicate_group(DuplicateGroupRequest {
+        source_name,
+        target_name,
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn add_hosts_entry(group_name: String, ip: String, hostname: String) -> Result<(), String> {
     let r = repo();
     let uc = ManageGroupUseCase::new(&r);
@@ -226,9 +239,9 @@ pub fn sync_hosts() -> Result<(), String> {
 
     let r = repo();
     let active_groups = r.find_active().map_err(|e| e.to_string())?;
+    // Hosts entries live on the environment itself, independent of legacy kind.
     let hosts_entries: Vec<_> = active_groups
         .iter()
-        .filter(|g| g.kind() == GroupKind::Hosts)
         .flat_map(|g| g.hosts_entries().iter().cloned())
         .collect();
 

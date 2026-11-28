@@ -19,6 +19,7 @@ pub fn run() {
             commands::get_group_detail,
             commands::create_group,
             commands::delete_group,
+            commands::duplicate_group,
             commands::enable_group,
             commands::disable_group,
             commands::set_variable,
@@ -107,16 +108,53 @@ fn inject_powershell_hook(config_dir: &std::path::Path) {
 # >>> envtools hook >>>
 $global:__envtools_stateFile = "{}"
 $global:__envtools_lastMtime = [datetime]::MinValue
+function global:__envtools_apply {{
+    $f = $global:__envtools_stateFile
+    if (-not (Test-Path $f)) {{ return }}
+
+    $incoming = @()
+    foreach ($line in (Get-Content $f)) {{
+        if ($line -match '^# __ENVTOOLS_INCOMING_KEYS ?(.*)$') {{
+            $incoming = $matches[1].Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+            break
+        }}
+    }}
+
+    if ($env:__ENVTOOLS_MANAGED_KEYS) {{
+        foreach ($key in ($env:__ENVTOOLS_MANAGED_KEYS -split ',')) {{
+            if (-not $key) {{ continue }}
+            $had = [Environment]::GetEnvironmentVariable("__ENVTOOLS_HAD_$key")
+            if ($had -eq '1') {{
+                $orig = [Environment]::GetEnvironmentVariable("__ENVTOOLS_ORIG_$key")
+                Set-Item "Env:\$key" $orig
+            }} else {{
+                Remove-Item "Env:\$key" -ErrorAction SilentlyContinue
+            }}
+        }}
+    }}
+
+    foreach ($key in $incoming) {{
+        if (-not $key) {{ continue }}
+        $hadName = "__ENVTOOLS_HAD_$key"
+        if ($null -eq [Environment]::GetEnvironmentVariable($hadName)) {{
+            $cur = [Environment]::GetEnvironmentVariable($key)
+            if ($null -ne $cur) {{
+                Set-Item "Env:\$hadName" '1'
+                Set-Item "Env:\__ENVTOOLS_ORIG_$key" $cur
+            }} else {{
+                Set-Item "Env:\$hadName" '0'
+                Set-Item "Env:\__ENVTOOLS_ORIG_$key" ''
+            }}
+        }}
+    }}
+
+    . $f
+}}
 function global:__envtools_hook {{
     if (-not (Test-Path $global:__envtools_stateFile)) {{ return }}
     $mt = (Get-Item $global:__envtools_stateFile).LastWriteTimeUtc
     if ($mt -ne $global:__envtools_lastMtime) {{
-        if ($env:__ENVTOOLS_MANAGED_KEYS) {{
-            foreach ($key in ($env:__ENVTOOLS_MANAGED_KEYS -split ',')) {{
-                Remove-Item "Env:\$key" -ErrorAction SilentlyContinue
-            }}
-        }}
-        . $global:__envtools_stateFile
+        __envtools_apply
         $global:__envtools_lastMtime = $mt
     }}
 }}

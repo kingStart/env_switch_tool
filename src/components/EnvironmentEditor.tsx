@@ -16,7 +16,6 @@ interface HostsEntryInfo {
 interface GroupDetail {
   name: string;
   description: string;
-  kind: string;
   active: boolean;
   priority: number;
   variables: VariableInfo[];
@@ -25,14 +24,21 @@ interface GroupDetail {
 
 interface Props {
   groupName: string;
+  /** Changes when an outside action (toggle, profile switch) mutated this group. */
+  reloadToken?: number;
   onUpdate: () => void;
+  onDuplicate: (name: string) => void;
 }
 
-export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Props) {
+type Tab = "hosts" | "vars";
+
+export const EnvironmentEditor = memo(function EnvironmentEditor({ groupName, reloadToken, onUpdate, onDuplicate }: Props) {
   const { messages } = useI18n();
   const [detail, setDetail] = useState<GroupDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("hosts");
   const prevCount = useRef<number>(0);
+  const tabInitializedFor = useRef<string | null>(null);
 
   // Env form
   const [newKey, setNewKey] = useState("");
@@ -48,6 +54,11 @@ export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Pr
       const result = await invoke<GroupDetail>("get_group_detail", { name: groupName });
       setDetail(result);
       setError(null);
+      // Pick a sensible starting tab per environment: hosts first only when it has content.
+      if (tabInitializedFor.current !== groupName) {
+        tabInitializedFor.current = groupName;
+        setTab(result.hosts_entries.length > 0 || result.variables.length === 0 ? "hosts" : "vars");
+      }
       const count = result.variables.length + result.hosts_entries.length;
       if (count !== prevCount.current) {
         prevCount.current = count;
@@ -60,7 +71,7 @@ export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Pr
 
   useEffect(() => {
     loadDetail();
-  }, [loadDetail]);
+  }, [loadDetail, reloadToken]);
 
   const handleAddVariable = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,21 +134,17 @@ export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Pr
     );
   }
 
-  const isHosts = detail.kind === "hosts";
+  const tabs: { id: Tab; label: string; count: number }[] = [
+    { id: "hosts", label: messages.tab_hosts, count: detail.hosts_entries.length },
+    { id: "vars", label: messages.tab_vars, count: detail.variables.length },
+  ];
 
   return (
     <div className="p-6 max-w-4xl">
       {/* Header */}
-      <div className="mb-6">
+      <div className="mb-5">
         <div className="flex items-center gap-3">
           <h2 className="text-xl font-bold text-slate-800 dark:text-white">{detail.name}</h2>
-          <span className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded ${
-            isHosts
-              ? "bg-teal-100 dark:bg-teal-900/30 text-teal-600 dark:text-teal-400"
-              : "bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400"
-          }`}>
-            {isHosts ? "DNS" : "ENV"}
-          </span>
           <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${
             detail.active
               ? "bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400"
@@ -145,14 +152,16 @@ export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Pr
           }`}>
             {detail.active ? messages.active : messages.inactive}
           </span>
-          {isHosts && detail.active && (
-            <button
-              onClick={handleSyncHosts}
-              className="ml-auto px-3 py-1.5 text-xs font-medium bg-teal-500 hover:bg-teal-600 text-white rounded-lg transition-colors"
-            >
-              {messages.sync_hosts}
-            </button>
-          )}
+          <button
+            onClick={() => onDuplicate(detail.name)}
+            className="ml-auto flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-500 dark:text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-gray-800 rounded-lg transition-colors"
+            title={messages.duplicate}
+          >
+            <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            {messages.duplicate}
+          </button>
         </div>
         {detail.description && (
           <p className="text-sm text-slate-500 dark:text-gray-400 mt-1">{detail.description}</p>
@@ -165,7 +174,45 @@ export const GroupEditor = memo(function GroupEditor({ groupName, onUpdate }: Pr
         </div>
       )}
 
-      {isHosts ? (
+      {/* Tabs */}
+      <div className="flex items-end gap-1 border-b border-slate-200 dark:border-gray-700 mb-5">
+        {tabs.map((tb) => {
+          const isActive = tab === tb.id;
+          return (
+            <button
+              key={tb.id}
+              onClick={() => setTab(tb.id)}
+              className={`relative px-4 py-2 text-sm font-medium rounded-t-lg transition-colors ${
+                isActive
+                  ? "text-indigo-600 dark:text-indigo-400"
+                  : "text-slate-500 dark:text-gray-400 hover:text-slate-700 dark:hover:text-gray-200 hover:bg-slate-50 dark:hover:bg-gray-800"
+              }`}
+            >
+              {tb.label}
+              <span className={`ml-1.5 text-[11px] px-1.5 py-0.5 rounded-full ${
+                isActive
+                  ? "bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400"
+                  : "bg-slate-100 dark:bg-gray-700 text-slate-400 dark:text-gray-500"
+              }`}>
+                {tb.count}
+              </span>
+              {isActive && (
+                <span className="absolute left-3 right-3 -bottom-px h-0.5 bg-indigo-500 rounded-full" />
+              )}
+            </button>
+          );
+        })}
+        {tab === "hosts" && detail.active && detail.hosts_entries.length > 0 && (
+          <button
+            onClick={handleSyncHosts}
+            className="ml-auto mb-2 px-3 py-1.5 text-xs font-medium bg-teal-500 hover:bg-teal-600 text-white rounded-lg transition-colors"
+          >
+            {messages.sync_hosts}
+          </button>
+        )}
+      </div>
+
+      {tab === "hosts" ? (
         <>
           {/* Hosts Add Form */}
           <form onSubmit={handleAddHostsEntry} className="mb-5">

@@ -137,6 +137,25 @@ impl ManagedGroup {
         self.priority = Priority::new(priority);
     }
 
+    /// Create a new, inactive group with the same description, kind, priority and
+    /// content (variables + hosts entries) as this one.
+    ///
+    /// `kind` is legacy metadata and is copied unchanged for backward compatibility.
+    pub fn duplicate(&self, new_name: impl Into<String>) -> Self {
+        let name = new_name.into();
+        let events = vec![DomainEvent::GroupCreated { name: name.clone() }];
+        Self {
+            name,
+            description: self.description.clone(),
+            kind: self.kind,
+            variables: self.variables.clone(),
+            hosts_entries: self.hosts_entries.clone(),
+            active: false,
+            priority: self.priority,
+            events,
+        }
+    }
+
     pub fn enable(&mut self) -> Vec<DomainEvent> {
         if self.active {
             return Vec::new();
@@ -164,11 +183,6 @@ impl ManagedGroup {
     // --- Env variable operations ---
 
     pub fn add_variable(&mut self, variable: EnvVariable) -> Result<Vec<DomainEvent>, DomainError> {
-        if self.kind != GroupKind::Env {
-            return Err(DomainError::InvalidVariableKey(
-                "cannot add variables to a hosts group".to_string(),
-            ));
-        }
         if self.variables.iter().any(|v| v.key() == variable.key()) {
             let idx = self
                 .variables
@@ -215,11 +229,6 @@ impl ManagedGroup {
     // --- Hosts entry operations ---
 
     pub fn add_hosts_entry(&mut self, entry: HostsEntry) -> Result<(), DomainError> {
-        if self.kind != GroupKind::Hosts {
-            return Err(DomainError::InvalidHostsEntry(
-                "cannot add hosts entries to an env group".to_string(),
-            ));
-        }
         if let Some(pos) = self
             .hosts_entries
             .iter()

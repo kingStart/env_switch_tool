@@ -102,6 +102,7 @@ fn diff_unset_keys_finds_removed_keys() {
     let old = ResolvedEnvironment {
         managed_keys: vec!["OLD_KEY".to_string(), "SHARED".to_string()],
         variables: old_vars,
+        compositions: Default::default(),
     };
 
     let mut new_vars = std::collections::HashMap::new();
@@ -110,6 +111,7 @@ fn diff_unset_keys_finds_removed_keys() {
     let new = ResolvedEnvironment {
         managed_keys: vec!["SHARED".to_string(), "NEW_KEY".to_string()],
         variables: new_vars,
+        compositions: Default::default(),
     };
 
     let unset = GroupPolicy::diff_unset_keys(&old, &new);
@@ -121,4 +123,60 @@ fn empty_groups_produce_empty_result() {
     let resolved = GroupPolicy::resolve(&[], ":");
     assert!(resolved.variables.is_empty());
     assert!(resolved.managed_keys.is_empty());
+}
+
+#[test]
+fn prepend_key_records_composition_using_existing_value() {
+    let mut g = ManagedGroup::new("g", "");
+    g.add_variable(
+        EnvVariable::with_path_mode("PATH", "/opt/live/bin", PathMode::Prepend).unwrap(),
+    )
+    .unwrap();
+
+    let resolved = GroupPolicy::resolve(&[&g], ":");
+
+    let comp = resolved
+        .compositions
+        .get("PATH")
+        .expect("composition recorded");
+    assert_eq!(comp.prepends, vec!["/opt/live/bin".to_string()]);
+    assert!(comp.appends.is_empty());
+    assert!(comp.uses_existing, "prepend-only builds on the live value");
+}
+
+#[test]
+fn override_plus_prepend_records_no_existing_value() {
+    // The override lives in one group and the prepend in another; within a
+    // single group a key can only appear once.
+    let mut base = ManagedGroup::new("base", "");
+    base.add_variable(EnvVariable::new("PATH", "/base").unwrap())
+        .unwrap();
+    let mut extra = ManagedGroup::new("extra", "");
+    extra
+        .add_variable(EnvVariable::with_path_mode("PATH", "/opt/bin", PathMode::Prepend).unwrap())
+        .unwrap();
+
+    let resolved = GroupPolicy::resolve(&[&base, &extra], ":");
+
+    let comp = resolved
+        .compositions
+        .get("PATH")
+        .expect("composition recorded");
+    assert_eq!(comp.prepends, vec!["/opt/bin".to_string()]);
+    assert!(
+        !comp.uses_existing,
+        "with an override present the value must not build on the live variable"
+    );
+    assert_eq!(resolved.variables.get("PATH").unwrap(), "/opt/bin:/base");
+}
+
+#[test]
+fn plain_variable_has_no_composition() {
+    let mut g = ManagedGroup::new("g", "");
+    g.add_variable(EnvVariable::new("API_URL", "http://x").unwrap())
+        .unwrap();
+
+    let resolved = GroupPolicy::resolve(&[&g], ":");
+
+    assert!(resolved.compositions.is_empty());
 }

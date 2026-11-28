@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { GroupList } from "./components/GroupList";
-import { GroupEditor } from "./components/GroupEditor";
-import { CreateGroupModal } from "./components/CreateGroupModal";
+import { EnvironmentList } from "./components/EnvironmentList";
+import { EnvironmentEditor } from "./components/EnvironmentEditor";
+import { CreateEnvironmentModal } from "./components/CreateEnvironmentModal";
+import { DuplicateEnvironmentModal } from "./components/DuplicateEnvironmentModal";
 import { ProfileSection } from "./components/ProfileSection";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useTheme } from "./hooks/useTheme";
@@ -32,8 +33,13 @@ export default function App() {
   const [groups, setGroups] = useState<GroupInfo[]>([]);
   const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [duplicateSource, setDuplicateSource] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Bumped whenever something outside the editor changes an environment's stored
+  // state (toggle, profile activation) so the open editor refetches its detail.
+  const [detailVersion, setDetailVersion] = useState(0);
+  const bumpDetail = useCallback(() => setDetailVersion((v) => v + 1), []);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -53,10 +59,11 @@ export default function App() {
     try {
       await invoke(active ? "disable_group" : "enable_group", { name });
       await loadGroups();
+      bumpDetail();
     } catch (e) {
       setError(String(e));
     }
-  }, [loadGroups]);
+  }, [loadGroups, bumpDetail]);
 
   const handleDelete = useCallback(async (name: string) => {
     try {
@@ -68,9 +75,10 @@ export default function App() {
     }
   }, [loadGroups]);
 
-  const handleCreate = useCallback(async (name: string, description: string, kind: string, priority: number) => {
+  const handleCreate = useCallback(async (name: string, description: string, priority: number) => {
     try {
-      await invoke("create_group", { name, description, kind, priority });
+      // Environments are content-agnostic now; "env" is legacy metadata only.
+      await invoke("create_group", { name, description, kind: "env", priority });
       setShowCreateModal(false);
       await loadGroups();
       setSelectedGroup(name);
@@ -78,6 +86,18 @@ export default function App() {
       setError(String(e));
     }
   }, [loadGroups]);
+
+  const handleDuplicate = useCallback(async (targetName: string) => {
+    if (!duplicateSource) return;
+    try {
+      await invoke("duplicate_group", { sourceName: duplicateSource, targetName });
+      setDuplicateSource(null);
+      await loadGroups();
+      setSelectedGroup(targetName);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [duplicateSource, loadGroups]);
 
   const activeCount = useMemo(() => groups.filter((g) => g.active).length, [groups]);
 
@@ -102,7 +122,7 @@ export default function App() {
         )}
 
         <div className="flex flex-1 overflow-hidden">
-          {/* Left Panel */}
+          {/* Left Panel — Environments */}
           <aside className="w-72 bg-white dark:bg-gray-800 border-r border-slate-200 dark:border-gray-700 flex flex-col transition-colors">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-gray-700">
               <div className="flex items-center justify-between">
@@ -128,7 +148,7 @@ export default function App() {
                   <button
                     onClick={() => setShowCreateModal(true)}
                     className="w-8 h-8 flex items-center justify-center rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white transition-colors shadow-sm"
-                    title={messages.new_group}
+                    title={messages.new_environment}
                   >
                     <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
@@ -143,39 +163,53 @@ export default function App() {
                 <SettingsPanel theme={theme} setTheme={setTheme} />
               ) : (
                 <>
-                  <ProfileSection onProfileAction={loadGroups} />
-                  <GroupList
+                  <ProfileSection onProfileAction={() => { loadGroups(); bumpDetail(); }} />
+                  <EnvironmentList
                     groups={groups}
                     selectedGroup={selectedGroup}
                     onSelect={setSelectedGroup}
                     onToggle={handleToggle}
                     onDelete={handleDelete}
+                    onDuplicate={setDuplicateSource}
                   />
                 </>
               )}
             </div>
           </aside>
 
-          {/* Right Panel */}
+          {/* Right Panel — Environment detail with tabs */}
           <main className="flex-1 overflow-y-auto scrollbar-thin bg-slate-50 dark:bg-gray-900 transition-colors">
             {selectedGroup ? (
-              <GroupEditor groupName={selectedGroup} onUpdate={loadGroups} />
+              <EnvironmentEditor
+                groupName={selectedGroup}
+                reloadToken={detailVersion}
+                onUpdate={loadGroups}
+                onDuplicate={setDuplicateSource}
+              />
             ) : (
               <div className="flex flex-col items-center justify-center h-full text-slate-400 dark:text-gray-500">
                 <svg className="w-16 h-16 mb-4 text-slate-200 dark:text-gray-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
                 </svg>
-                <p className="text-sm font-medium">{messages.select_group}</p>
-                <p className="text-xs mt-1 text-slate-300 dark:text-gray-600">{messages.select_group_hint}</p>
+                <p className="text-sm font-medium">{messages.select_environment}</p>
+                <p className="text-xs mt-1 text-slate-300 dark:text-gray-600">{messages.select_environment_hint}</p>
               </div>
             )}
           </main>
         </div>
 
         {showCreateModal && (
-          <CreateGroupModal
+          <CreateEnvironmentModal
             onClose={() => setShowCreateModal(false)}
             onCreate={handleCreate}
+          />
+        )}
+
+        {duplicateSource && (
+          <DuplicateEnvironmentModal
+            sourceName={duplicateSource}
+            onClose={() => setDuplicateSource(null)}
+            onDuplicate={handleDuplicate}
           />
         )}
       </div>

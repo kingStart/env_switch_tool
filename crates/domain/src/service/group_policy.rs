@@ -1,7 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::env_variable::PathMode;
 use crate::model::managed_group::ManagedGroup;
+
+/// How a key's value is composed from prepend/append segments plus an optional
+/// pre-existing value. Shell writers use this to emit native list operations
+/// instead of string interpolation (which breaks for e.g. fish's PATH list).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ValueComposition {
+    pub prepends: Vec<String>,
+    pub appends: Vec<String>,
+    /// True when the value is built on top of the variable's current value.
+    pub uses_existing: bool,
+}
 
 /// Resolved environment: the final set of key-value pairs after merging all active groups.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +20,8 @@ pub struct ResolvedEnvironment {
     pub variables: HashMap<String, String>,
     /// Keys managed by envtools (for cleanup/unset tracking).
     pub managed_keys: Vec<String>,
+    /// Per-key composition info for keys built with prepend/append.
+    pub compositions: HashMap<String, ValueComposition>,
 }
 
 /// Domain Service: resolves conflicts across multiple active groups
@@ -27,11 +40,15 @@ impl GroupPolicy {
         let mut result: HashMap<String, String> = HashMap::new();
         let mut prepends: HashMap<String, Vec<String>> = HashMap::new();
         let mut appends: HashMap<String, Vec<String>> = HashMap::new();
+        // Keys that also have an explicit Override value: their prepend/append
+        // builds on that value, not on the variable's current value.
+        let mut overridden: HashSet<String> = HashSet::new();
 
         for group in &sorted {
             for var in group.variables() {
                 match var.path_mode() {
                     PathMode::Override => {
+                        overridden.insert(var.key().to_string());
                         result.insert(var.key().to_string(), var.value().to_string());
                     }
                     PathMode::Prepend => {
@@ -76,9 +93,26 @@ impl GroupPolicy {
 
         let managed_keys: Vec<String> = result.keys().cloned().collect();
 
+        // Record how each key was composed so writers can emit native operations.
+        let mut compositions: HashMap<String, ValueComposition> = HashMap::new();
+        let mut touched: Vec<&String> = prepends.keys().chain(appends.keys()).collect();
+        touched.sort();
+        touched.dedup();
+        for key in touched {
+            compositions.insert(
+                key.clone(),
+                ValueComposition {
+                    prepends: prepends.get(key).cloned().unwrap_or_default(),
+                    appends: appends.get(key).cloned().unwrap_or_default(),
+                    uses_existing: !overridden.contains(key.as_str()),
+                },
+            );
+        }
+
         ResolvedEnvironment {
             variables: result,
             managed_keys,
+            compositions,
         }
     }
 

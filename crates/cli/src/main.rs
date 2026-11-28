@@ -103,7 +103,7 @@ enum GroupAction {
         name: String,
         #[arg(short, long, default_value = "")]
         description: String,
-        /// Group kind: env or hosts
+        /// Legacy group kind (env/hosts); no longer restricts content
         #[arg(short, long, default_value = "env")]
         kind: String,
         #[arg(short, long, default_value_t = 0)]
@@ -111,6 +111,8 @@ enum GroupAction {
     },
     /// Delete a group
     Delete { name: String },
+    /// Duplicate a group (copies variables and hosts entries; copy starts inactive)
+    Duplicate { source: String, target: String },
     /// Show group details
     Show { name: String },
 }
@@ -197,10 +199,15 @@ fn main() {
                 priority,
             } => commands::group_create(&repo, &name, &description, &kind, priority),
             GroupAction::Delete { name } => commands::group_delete(&repo, &name),
+            GroupAction::Duplicate { source, target } => {
+                commands::group_duplicate(&repo, &source, &target)
+            }
             GroupAction::Show { name } => commands::group_show(&repo, &name),
         },
-        Commands::Set { group, vars } => commands::set_vars(&repo, &group, &vars),
-        Commands::Unset { group, keys } => commands::unset_vars(&repo, &group, &keys),
+        Commands::Set { group, vars } => commands::set_vars(&repo, &state_writer, &group, &vars),
+        Commands::Unset { group, keys } => {
+            commands::unset_vars(&repo, &state_writer, &group, &keys)
+        }
         Commands::Enable { names } => commands::enable(&repo, &state_writer, &names),
         Commands::Disable { names } => commands::disable(&repo, &state_writer, &names),
         Commands::Status => commands::status(&repo),

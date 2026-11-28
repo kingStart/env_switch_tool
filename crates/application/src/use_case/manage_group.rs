@@ -5,8 +5,8 @@ use envtools_domain::model::managed_group::ManagedGroup;
 use envtools_domain::repository::GroupRepository;
 
 use crate::dto::{
-    AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, GroupDetail, GroupInfo,
-    HostsEntryInfo, VariableInfo,
+    AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
+    GroupDetail, GroupInfo, HostsEntryInfo, VariableInfo,
 };
 
 pub struct ManageGroupUseCase<'a> {
@@ -25,6 +25,21 @@ impl<'a> ManageGroupUseCase<'a> {
         let group =
             ManagedGroup::with_kind_and_priority(req.name, req.description, req.kind, req.priority);
         self.repo.save(&group)
+    }
+
+    /// Copy an existing group's content into a new, inactive group.
+    pub fn duplicate_group(&self, req: DuplicateGroupRequest) -> Result<(), DomainError> {
+        let source = self
+            .repo
+            .find_by_name(&req.source_name)?
+            .ok_or_else(|| DomainError::GroupNotFound(req.source_name.clone()))?;
+
+        if self.repo.exists(&req.target_name)? {
+            return Err(DomainError::GroupAlreadyExists(req.target_name));
+        }
+
+        let copy = source.duplicate(req.target_name);
+        self.repo.save(&copy)
     }
 
     pub fn delete_group(&self, name: &str) -> Result<(), DomainError> {

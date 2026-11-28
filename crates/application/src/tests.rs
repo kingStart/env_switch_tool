@@ -5,7 +5,9 @@ use envtools_domain::model::group_kind::GroupKind;
 use envtools_domain::repository::GroupRepository;
 use envtools_domain::service::group_policy::ResolvedEnvironment;
 
-use crate::dto::{AddVariableRequest, CreateGroupRequest};
+use crate::dto::{
+    AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
+};
 use crate::port::StateFileWriter;
 use crate::use_case::disable_group::DisableGroupUseCase;
 use crate::use_case::enable_group::EnableGroupUseCase;
@@ -253,4 +255,88 @@ fn disable_group_deactivates_and_syncs() {
     let saved = repo.find_by_name("java").unwrap().unwrap();
     assert!(!saved.is_active());
     assert_eq!(writer.bash_calls.read().unwrap().len(), 1);
+}
+
+// === DuplicateGroupUseCase Tests ===
+
+#[test]
+fn duplicate_group_copies_variables_and_hosts() {
+    use envtools_domain::model::hosts_entry::HostsEntry;
+
+    let mut group = EnvGroup::with_priority("dev", "开发环境", 5);
+    group
+        .add_variable(EnvVariable::new("API_URL", "http://dev.local").unwrap())
+        .unwrap();
+    group
+        .add_hosts_entry(HostsEntry::new("127.0.0.1", "api.local").unwrap())
+        .unwrap();
+    let repo = MockRepo::new().with_group(group);
+    let uc = ManageGroupUseCase::new(&repo);
+
+    uc.duplicate_group(DuplicateGroupRequest {
+        source_name: "dev".to_string(),
+        target_name: "dev-copy".to_string(),
+    })
+    .unwrap();
+
+    let copy = repo.find_by_name("dev-copy").unwrap().unwrap();
+    assert_eq!(copy.variables().len(), 1);
+    assert_eq!(copy.hosts_entries().len(), 1);
+    assert_eq!(copy.priority().value(), 5);
+    assert!(!copy.is_active());
+    // source untouched
+    assert_eq!(
+        repo.find_by_name("dev").unwrap().unwrap().variables().len(),
+        1
+    );
+}
+
+#[test]
+fn duplicate_to_existing_name_fails() {
+    let repo = MockRepo::new()
+        .with_group(EnvGroup::new("dev", ""))
+        .with_group(EnvGroup::new("dev-copy", ""));
+    let uc = ManageGroupUseCase::new(&repo);
+
+    let result = uc.duplicate_group(DuplicateGroupRequest {
+        source_name: "dev".to_string(),
+        target_name: "dev-copy".to_string(),
+    });
+
+    assert!(matches!(result, Err(DomainError::GroupAlreadyExists(_))));
+}
+
+#[test]
+fn duplicate_nonexistent_source_fails() {
+    let repo = MockRepo::new();
+    let uc = ManageGroupUseCase::new(&repo);
+
+    let result = uc.duplicate_group(DuplicateGroupRequest {
+        source_name: "nope".to_string(),
+        target_name: "copy".to_string(),
+    });
+
+    assert!(matches!(result, Err(DomainError::GroupNotFound(_))));
+}
+
+#[test]
+fn add_hosts_entry_to_env_kind_group_succeeds() {
+    use envtools_domain::model::hosts_entry::HostsEntry;
+
+    let mut group = EnvGroup::new("mixed", "");
+    group
+        .add_hosts_entry(HostsEntry::new("10.0.0.1", "db.local").unwrap())
+        .unwrap();
+    let repo = MockRepo::new().with_group(group);
+    let uc = ManageGroupUseCase::new(&repo);
+
+    uc.add_hosts_entry(AddHostsEntryRequest {
+        group_name: "mixed".to_string(),
+        ip: "127.0.0.1".to_string(),
+        hostname: "api.local".to_string(),
+    })
+    .unwrap();
+
+    let saved = repo.find_by_name("mixed").unwrap().unwrap();
+    assert_eq!(saved.hosts_entries().len(), 2);
 }

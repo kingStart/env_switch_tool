@@ -180,13 +180,19 @@ envtools group delete java-dev
 
 ---
 
-## Hosts 域名映射
+## 环境：环境变量 + 域名映射
 
-### 创建 Hosts 组
+一个「环境」同时承载环境变量和域名映射，两者互不排斥——例如「本地全栈」环境可以
+既有 `API_URL` 变量，也有 `api.local → 127.0.0.1` 的映射。GUI 右侧通过两个标签页
+分别管理。
+
+### 创建环境
 
 ```bash
-envtools group create local-dns --kind hosts -d "本地开发域名"
+envtools group create local-dns -d "本地开发域名"
 ```
+
+> `--kind` / `kind` 字段仅为兼容旧配置保留，不再限制环境能容纳的内容。
 
 ### 管理映射条目
 
@@ -235,23 +241,16 @@ envtools profile show fullstack
 
 ```toml
 [[groups]]
-name = "java-dev"
-kind = "env"
-description = "Java 17 开发环境"
+name = "local-fullstack"
+kind = "env"        # 旧字段，读取时忽略，不影响内容
+description = "本地全栈开发"
 active = true
 priority = 10
 
 [[groups.variables]]
-key = "JAVA_HOME"
-value = "/usr/lib/jvm/java-17"
+key = "API_URL"
+value = "http://api.local"
 path_mode = "override"
-
-[[groups]]
-name = "local-dns"
-kind = "hosts"
-description = "本地开发域名"
-active = true
-priority = 0
 
 [[groups.hosts_entries]]
 ip = "127.0.0.1"
@@ -260,5 +259,14 @@ hostname = "api.local"
 [[profiles]]
 name = "fullstack"
 description = "全栈开发"
-groups = ["java-dev", "local-dns"]
+groups = ["local-fullstack"]
 ```
+
+### 复制环境
+
+```bash
+envtools group duplicate local-fullstack local-fullstack-staging
+```
+
+副本会复制全部环境变量、域名映射、描述和优先级，但**默认处于未启用状态**。
+GUI 中悬停左侧环境条目，点击复制图标即可完成同样操作。

@@ -8,15 +8,16 @@ EnvTools v0.2 新增两大功能：
 
 ## Hosts 域名映射
 
-### 组类型
+### 环境与 Hosts
 
-创建组时通过 `--kind` 参数指定类型：
-- `env`（默认）— 环境变量组
-- `hosts` — 域名映射组
+v0.3 起不再区分「环境变量组」和「hosts 组」：一个环境同时可以持有环境变量和
+域名映射，二者互不影响。
 
 ```bash
-envtools group create local-services --kind hosts -d "本地微服务域名"
+envtools group create local-services -d "本地微服务域名"
 ```
+
+> `kind` 字段仍会写入配置文件以兼容旧版本，但读取时不再限制环境可容纳的内容。
 
 ### 管理 Hosts 条目
 
@@ -122,7 +123,7 @@ envtools profile delete fullstack-dev
 ```toml
 [[groups]]
 name = "nodejs-env"
-kind = "env"
+kind = "env"   # 兼容字段，忽略
 description = "Node.js 开发环境"
 active = true
 priority = 5
@@ -134,7 +135,7 @@ path_mode = "override"
 
 [[groups]]
 name = "local-dns"
-kind = "hosts"
+kind = "env"   # 兼容字段，忽略
 description = "本地开发域名"
 active = true
 priority = 0

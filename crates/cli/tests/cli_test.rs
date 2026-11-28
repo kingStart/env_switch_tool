@@ -50,7 +50,7 @@ fn full_workflow_create_set_enable_status() {
         .args(["group", "create", "java", "-d", "Java 17", "-p", "10"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Created env group: java"));
+        .stdout(predicate::str::contains("Created group: java"));
 
     // Set variables
     envtools_cmd(&config_dir)
@@ -298,4 +298,91 @@ fn import_with_overwrite() {
         .assert()
         .success()
         .stdout(predicate::str::contains("updated"));
+}
+
+#[test]
+fn mixed_environment_accepts_vars_and_hosts() {
+    let dir = TempDir::new().unwrap();
+    let config_dir = dir.path().join(".envtools");
+
+    envtools_cmd(&config_dir).arg("init").assert().success();
+    envtools_cmd(&config_dir)
+        .args(["group", "create", "local"])
+        .assert()
+        .success();
+
+    // Both content types on a group created with the default kind
+    envtools_cmd(&config_dir)
+        .args(["set", "local", "API_URL=http://api.local"])
+        .assert()
+        .success();
+    envtools_cmd(&config_dir)
+        .args(["hosts", "add", "local", "127.0.0.1", "api.local"])
+        .assert()
+        .success();
+
+    envtools_cmd(&config_dir)
+        .args(["group", "show", "local"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("API_URL = http://api.local"))
+        .stdout(predicate::str::contains("127.0.0.1 api.local"));
+}
+
+#[test]
+fn duplicate_group_copies_content() {
+    let dir = TempDir::new().unwrap();
+    let config_dir = dir.path().join(".envtools");
+
+    envtools_cmd(&config_dir).arg("init").assert().success();
+    envtools_cmd(&config_dir)
+        .args(["group", "create", "dev", "-d", "开发"])
+        .assert()
+        .success();
+    envtools_cmd(&config_dir)
+        .args(["set", "dev", "KEY=val"])
+        .assert()
+        .success();
+    envtools_cmd(&config_dir)
+        .args(["hosts", "add", "dev", "127.0.0.1", "api.local"])
+        .assert()
+        .success();
+
+    envtools_cmd(&config_dir)
+        .args(["group", "duplicate", "dev", "dev-staging"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Duplicated group 'dev' -> 'dev-staging'",
+        ));
+
+    envtools_cmd(&config_dir)
+        .args(["group", "show", "dev-staging"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("KEY = val"))
+        .stdout(predicate::str::contains("127.0.0.1 api.local"))
+        .stdout(predicate::str::contains("开发"));
+}
+
+#[test]
+fn duplicate_to_existing_name_fails() {
+    let dir = TempDir::new().unwrap();
+    let config_dir = dir.path().join(".envtools");
+
+    envtools_cmd(&config_dir).arg("init").assert().success();
+    envtools_cmd(&config_dir)
+        .args(["group", "create", "a"])
+        .assert()
+        .success();
+    envtools_cmd(&config_dir)
+        .args(["group", "create", "b"])
+        .assert()
+        .success();
+
+    envtools_cmd(&config_dir)
+        .args(["group", "duplicate", "a", "b"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("already exists"));
 }
