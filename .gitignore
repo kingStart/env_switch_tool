@@ -22,3 +22,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# Local cross-compilation overrides (see docs/DEVELOPMENT.md §6.3)
+/.cargo/config.toml

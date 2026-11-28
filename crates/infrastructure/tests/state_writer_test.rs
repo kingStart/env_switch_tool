@@ -44,7 +44,9 @@ fn write_powershell_creates_ps1_file() {
     writer.write_powershell(&resolved).unwrap();
 
     let content = fs::read_to_string(dir.path().join("active.ps1")).unwrap();
-    assert!(content.contains("$env:JAVA_HOME = \"C:\\Java\""));
+    // PowerShell values are emitted as single-quoted literals so that `$`,
+    // backticks and quotes inside a value are never expanded.
+    assert!(content.contains("$env:JAVA_HOME = 'C:\\Java'"));
     assert!(content.contains("$env:__ENVTOOLS_MANAGED_KEYS"));
 }
 
@@ -57,7 +59,7 @@ fn write_fish_creates_fish_file() {
     writer.write_fish(&resolved).unwrap();
 
     let content = fs::read_to_string(dir.path().join("active.fish")).unwrap();
-    assert!(content.contains("set -gx MY_VAR \"hello\""));
+    assert!(content.contains("set -gx MY_VAR 'hello'"));
     assert!(content.contains("set -gx __ENVTOOLS_MANAGED_KEYS"));
 }
 
@@ -119,7 +121,7 @@ fn write_fish_uses_list_ops_for_existing_value_keys() {
 
     let content = fs::read_to_string(dir.path().join("active.fish")).unwrap();
     assert!(
-        content.contains("set -gx PATH /opt/live/bin $PATH"),
+        content.contains("set -gx PATH '/opt/live/bin' $PATH"),
         "fish must not receive a literal ${{PATH}} - that is a syntax error"
     );
     assert!(
@@ -155,6 +157,105 @@ fn write_fish_appends_after_prepends() {
     writer.write_fish(&resolved).unwrap();
 
     let content = fs::read_to_string(dir.path().join("active.fish")).unwrap();
-    assert!(content.contains("set -gx PATH p $PATH"));
-    assert!(content.contains("set -ga PATH a"));
+    assert!(content.contains("set -gx PATH 'p' $PATH"));
+    assert!(content.contains("set -ga PATH 'a'"));
+}
+
+// --- Escaping: a value must never turn into executable shell code -----------
+
+#[test]
+fn bash_writer_escapes_command_substitution_and_quotes() {
+    let dir = TempDir::new().unwrap();
+    let writer = FileStateWriter::new(dir.path());
+    let payload = "a\"b$(touch /tmp/pwned)`id`\\c";
+    let resolved = make_resolved(vec![("TRICKY", payload)]);
+
+    writer.write_bash(&resolved).unwrap();
+
+    let content = fs::read_to_string(dir.path().join("active.env")).unwrap();
+    assert!(
+        content.contains(r#"export TRICKY="a\"b\$(touch /tmp/pwned)\`id\`\\c""#),
+        "every $, `, \" and \\ inside a value must be backslash-escaped, got:\n{content}"
+    );
+    // No unescaped `$(` may survive: that is what the shell would execute.
+    let mut chars = content.chars().peekable();
+    let mut prev = '\0';
+    while let Some(c) = chars.next() {
+        if c == '$' && chars.peek() == Some(&'(') && prev != '\\' {
+            panic!("ungescaped command substitution left in state file:\n{content}");
+        }
+        prev = c;
+    }
+}
+
+#[test]
+fn powershell_writer_never_expands_variables_in_values() {
+    let dir = TempDir::new().unwrap();
+    let writer = FileStateWriter::new(dir.path());
+    let resolved = make_resolved(vec![("TRICKY", "a'b$env:PATH`x")]);
+
+    writer.write_powershell(&resolved).unwrap();
+
+    let content = fs::read_to_string(dir.path().join("active.ps1")).unwrap();
+    assert!(
+        content.contains("$env:TRICKY = 'a''b$env:PATH`x'"),
+        "values must be single-quoted with '' escaping, got:\n{content}"
+    );
+}
+
+#[test]
+fn fish_writer_escapes_single_quotes_and_backslashes() {
+    let dir = TempDir::new().unwrap();
+    let writer = FileStateWriter::new(dir.path());
+    let resolved = make_resolved(vec![("TRICKY", "a'b\\c")]);
+
+    writer.write_fish(&resolved).unwrap();
+
+    let content = fs::read_to_string(dir.path().join("active.fish")).unwrap();
+    assert!(
+        content.contains(r"set -gx TRICKY 'a\'b\\c'"),
+        "fish single-quoted literals need \\' and \\\\ escaping, got:\n{content}"
+    );
+}
+
+#[test]
+fn bash_writer_expands_placeholder_only_for_composed_keys() {
+    use envtools_domain::service::group_policy::ValueComposition;
+
+    let dir = TempDir::new().unwrap();
+    let writer = FileStateWriter::new(dir.path());
+
+    let mut variables = HashMap::new();
+    // A composed key: its ${PATH} placeholder must stay expandable.
+    variables.insert("PATH".to_string(), "/opt/new:${PATH}".to_string());
+    // A plain key whose value just happens to look like a reference: this one
+    // must be emitted verbatim, never expanded.
+    variables.insert("LITERAL".to_string(), "keep ${PATH} as text".to_string());
+
+    let mut compositions = HashMap::new();
+    compositions.insert(
+        "PATH".to_string(),
+        ValueComposition {
+            prepends: vec!["/opt/new".to_string()],
+            appends: vec![],
+            uses_existing: true,
+        },
+    );
+    let resolved = ResolvedEnvironment {
+        managed_keys: vec!["PATH".to_string(), "LITERAL".to_string()],
+        variables,
+        compositions,
+    };
+
+    writer.write_bash(&resolved).unwrap();
+
+    let content = fs::read_to_string(dir.path().join("active.env")).unwrap();
+    assert!(
+        content.contains(r#"export PATH="/opt/new":${PATH}"#),
+        "the composed placeholder must stay unescaped, got:\n{content}"
+    );
+    assert!(
+        content.contains(r#"export LITERAL="keep \${PATH} as text""#),
+        "a literal ${{...}} inside a plain value must be escaped, got:\n{content}"
+    );
 }

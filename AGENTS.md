@@ -34,10 +34,14 @@ domain ← application ← infrastructure ← (cli | src-tauri)
 修改 `crates/cli/src/commands/mod.rs` 的 hook 生成或 `crates/infrastructure/src/shell/state_writer.rs` 时：
 
 1. **原始值必须可还原**。首次托管某键时把原值存入 `__ENVTOOLS_ORIG_<KEY>`，每轮应用前先还原。否则禁用环境会把 `PATH` 清空，用户的 shell 直接瘫痪。
-2. **fish 禁止字符串插值**。`set -gx PATH "/x:${PATH}"` 在 fish 中既是语法错误又会中断整个状态文件。必须 `set -gx PATH /x $PATH`，追加用 `set -ga`。
-3. **zsh 需 `setopt localoptions shwordsplit`**，且禁止 `${VAR_$x}` 形式（bad substitution），用 `eval` 间接取值。
-4. **状态文件的键清单标记**是 hook 判断托管范围的唯一依据：bash 用 `__ENVTOOLS_MANAGED_KEYS="..."`，fish 与 pwsh 用 `# __ENVTOOLS_INCOMING_KEYS ...`。
-5. 改 hook 或 writer 后，**必须在真实 bash / zsh / fish 中验证**启用 → 修改 → 禁用全流程，确认 `PATH` 完整。
+2. **值要转义，但占位符要保留**——这两者冲突，最易写错：
+   - 普通值中的 `$`、`` ` ``、`"`、`\`（bash）或 `'`（fish/pwsh）不转义，用户值里的 `$(...)` 会在 source 时被执行（已实测验证过此漏洞）。
+   - 但 `+PATH=` 产生的 `${PATH}` 是**占位符**，必须保持可展开，hook 在此前刚还原了 `PATH`。转义它会得到字面量 `"${PATH}"`，实测会让 PATH 彻底失效。
+   - 正确写法：按 `compositions` 分支——组合键分段拼接（占位符不加引号），普通键整体转义。
+3. **fish 禁止字符串插值**。`set -gx PATH "/x:${PATH}"` 在 fish 中既是语法错误又会中断整个状态文件。必须 `set -gx PATH '/x' $PATH`，追加用 `set -ga`。
+4. **zsh 需 `setopt localoptions shwordsplit`**，且禁止 `${VAR_$x}` 形式（bad substitution），用 `eval` 间接取值。
+5. **状态文件的键清单标记**是 hook 判断托管范围的唯一依据：bash 用 `__ENVTOOLS_MANAGED_KEYS="..."`，fish 与 pwsh 用 `# __ENVTOOLS_INCOMING_KEYS ...`。
+6. 改 hook 或 writer 后，**必须在真实 bash / zsh / fish 中验证**启用 → 修改 → 禁用全流程，确认 `PATH` 完整且特殊字符值不被执行。
 
 ### 2.3 hosts 安全边界
 
@@ -133,7 +137,7 @@ src/
 ## 5. 测试与验证
 
 ```bash
-cargo test --workspace                      # 97 个测试，必须全绿
+cargo test --workspace                      # 101 个测试，必须全绿
 cargo fmt --all -- --check
 cargo clippy --workspace -- -D warnings
 npx tsc --noEmit                            # 动前端时
@@ -173,14 +177,16 @@ npx tsc --noEmit                            # 动前端时
 
 | 项 | 状态 |
 |---|---|
-| Linux（bash/zsh/fish） | 已真机验证：变量生效、实时更新、PATH 合并、禁用还原、hosts 解析 |
+| Linux（bash/zsh/fish） | 已真机验证：变量生效、实时更新、PATH 合并、禁用还原、hosts 解析、特殊字符不执行 |
 | GUI（Linux） | 已真机验证：双标签页、复制、启停、主题、双语 |
-| **Windows / PowerShell** | **未真机验证**。`write_powershell` 与 lib.rs 中的 PS hook 仅为代码级实现 |
-| macOS | 未真机验证 |
+| Windows（编译 + 测试） | 交叉编译通过；101 个测试在 **Wine** 下全部通过（`cargo test --target x86_64-pc-windows-gnu`） |
+| Windows（运行时） | **部分验证**：`.exe` 可运行、生成 `active.ps1` 内容正确、hook 逻辑以等价模型验证通过 |
+| Windows（未覆盖） | **未验证**：PowerShell 解释器对生成脚本的真实求值、注册表写入与广播、UAC 提权、Tauri GUI 渲染 |
+| macOS | 未验证（无机器，也未做交叉编译验证） |
 | `hook_generator.rs` | 空占位文件，实际 hook 生成在 `crates/cli/src/commands/mod.rs` |
 | `platform/*.rs` | `SystemEnvRepository` 适配器存在但主流程未使用（依赖状态文件 + hook） |
 
-向用户汇报时，不要声称未验证的平台已通过。
+向用户汇报时，严格区分「编译通过」「测试通过（Wine）」「真机运行验证」。不要把 Wine 下的结果说成 Windows 真机验证。
 
 ---
 

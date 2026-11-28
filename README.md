@@ -158,7 +158,9 @@ AI 协作上下文见 [AGENTS.md](AGENTS.md)。
 
 ## 已知限制
 
-- **PowerShell 集成未经真机验证**：当前代码在 Linux 上开发，PowerShell hook 与 `write_powershell` 仅有代码级实现，未在 Windows 上实机测试。Windows 用户请先在小范围验证。
+- **Windows 验证不完整**：Windows 目标已交叉编译通过，101 个测试在 Wine 下全部通过，
+  生成的 `active.ps1` 与 hook 逻辑也经过验证；但**未在真实的 Windows + PowerShell 上运行过**
+  （注册表写入、UAC 提权、GUI 渲染均未覆盖）。Windows 用户请先小范围试用。
 - 状态文件按**秒级 mtime** 判断变更，同一秒内连续修改可能不触发即时刷新。
 - `hosts sync` 需要管理员权限；Linux 通过 `pkexec` 提权，需要桌面环境提供 polkit agent。
 

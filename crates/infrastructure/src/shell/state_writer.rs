@@ -8,6 +8,63 @@ use envtools_domain::service::group_policy::ResolvedEnvironment;
 #[cfg(windows)]
 const MANAGED_KEYS_REG: &str = "__ENVTOOLS_MANAGED_KEYS";
 
+/// Quote a value for a POSIX shell double-quoted string.
+///
+/// Inside `"..."` the shell still expands `$`, backticks and backslashes, so a
+/// value containing any of them would either be silently rewritten or — for
+/// `$(...)` — executed as a command. Escaping those four characters keeps the
+/// value literal.
+fn quote_posix(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' | '"' | '$' | '`' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Quote a value for a PowerShell double-quoted string.
+///
+/// PowerShell expands `$`, `` ` `` and `"`(terminates) inside `"..."`, so we
+/// build a single-quoted literal instead and double any embedded `'`.
+fn quote_powershell(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        if ch == '\'' {
+            out.push('\'');
+        }
+        out.push(ch);
+    }
+    out.push('\'');
+    out
+}
+
+/// Quote a value for a fish single-quoted string.
+///
+/// Fish treats `\` and `'` specially inside `'...'`; doubling the backslash and
+/// escaping the quote keeps the value literal.
+fn quote_fish(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('\'');
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('\'');
+    out
+}
+
 pub struct FileStateWriter {
     base_dir: PathBuf,
 }
@@ -47,14 +104,35 @@ impl StateFileWriter for FileStateWriter {
 
         // Export managed keys list for unset tracking
         let keys_list = resolved.managed_keys.join(" ");
-        lines.push(format!("__ENVTOOLS_MANAGED_KEYS=\"{keys_list}\""));
+        lines.push(format!(
+            "__ENVTOOLS_MANAGED_KEYS={}",
+            quote_posix(&keys_list)
+        ));
         lines.push(String::new());
 
         let mut sorted_vars: Vec<_> = resolved.variables.iter().collect();
         sorted_vars.sort_by_key(|(k, _)| k.as_str());
 
         for (key, value) in &sorted_vars {
-            lines.push(format!("export {key}=\"{value}\""));
+            match resolved.compositions.get(key.as_str()) {
+                // Built on top of the variable's current value: the segments are
+                // literals, but `${KEY}` must stay expandable so the shell picks
+                // up the value restored by the hook just before this file is
+                // sourced. Escaping it would make PATH the literal string
+                // "${PATH}".
+                Some(comp) if comp.uses_existing => {
+                    let mut parts: Vec<String> = Vec::new();
+                    for p in &comp.prepends {
+                        parts.push(quote_posix(p));
+                    }
+                    parts.push(format!("${{{key}}}"));
+                    for a in &comp.appends {
+                        parts.push(quote_posix(a));
+                    }
+                    lines.push(format!("export {key}={}", parts.join(":")));
+                }
+                _ => lines.push(format!("export {key}={}", quote_posix(value))),
+            }
         }
 
         self.write_file("active.env", &lines.join("\n"))
@@ -67,7 +145,10 @@ impl StateFileWriter for FileStateWriter {
 
         let keys_list = resolved.managed_keys.join(",");
         lines.push(format!("# __ENVTOOLS_INCOMING_KEYS {keys_list}"));
-        lines.push(format!("$env:__ENVTOOLS_MANAGED_KEYS = \"{keys_list}\""));
+        lines.push(format!(
+            "$env:__ENVTOOLS_MANAGED_KEYS = {}",
+            quote_powershell(&keys_list)
+        ));
         lines.push(String::new());
 
         let mut sorted_vars: Vec<_> = resolved.variables.iter().collect();
@@ -78,16 +159,24 @@ impl StateFileWriter for FileStateWriter {
                 // Expand the live value at source time; by then the hook has
                 // already restored the pre-envtools value.
                 Some(comp) if comp.uses_existing => {
+                    // Inside the double-quoted string PowerShell expands the
+                    // embedded `$env:KEY` reference, so the segment literals are
+                    // emitted single-quoted (no expansion) while the result
+                    // itself stays double-quoted.
                     let mut expr = format!("$env:{key}");
                     if !comp.prepends.is_empty() {
-                        expr = format!("{}{}{expr}", comp.prepends.join(";"), ";");
+                        let parts: Vec<String> =
+                            comp.prepends.iter().map(|p| quote_powershell(p)).collect();
+                        expr = format!("{};{expr}", parts.join(";"));
                     }
                     if !comp.appends.is_empty() {
-                        expr = format!("{expr};{}", comp.appends.join(";"));
+                        let parts: Vec<String> =
+                            comp.appends.iter().map(|a| quote_powershell(a)).collect();
+                        expr = format!("{expr};{}", parts.join(";"));
                     }
                     lines.push(format!("$env:{key} = \"{expr}\""));
                 }
-                _ => lines.push(format!("$env:{key} = \"{value}\"")),
+                _ => lines.push(format!("$env:{key} = {}", quote_powershell(value))),
             }
         }
 
@@ -116,19 +205,21 @@ impl StateFileWriter for FileStateWriter {
                 // "$PATH" as a list, which is exactly the behaviour we want.
                 Some(comp) => {
                     if comp.prepends.is_empty() && comp.appends.is_empty() {
-                        lines.push(format!("set -gx {key} \"{value}\""));
+                        lines.push(format!("set -gx {key} {}", quote_fish(value)));
                         continue;
                     }
                     if !comp.prepends.is_empty() {
-                        let parts = comp.prepends.join(" ");
-                        lines.push(format!("set -gx {key} {parts} ${key}"));
+                        let parts: Vec<String> =
+                            comp.prepends.iter().map(|p| quote_fish(p)).collect();
+                        lines.push(format!("set -gx {key} {} ${key}", parts.join(" ")));
                     }
                     if !comp.appends.is_empty() {
-                        let parts = comp.appends.join(" ");
-                        lines.push(format!("set -ga {key} {parts}"));
+                        let parts: Vec<String> =
+                            comp.appends.iter().map(|a| quote_fish(a)).collect();
+                        lines.push(format!("set -ga {key} {}", parts.join(" ")));
                     }
                 }
-                None => lines.push(format!("set -gx {key} \"{value}\"")),
+                None => lines.push(format!("set -gx {key} {}", quote_fish(value))),
             }
         }
 

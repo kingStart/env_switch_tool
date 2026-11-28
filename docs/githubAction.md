@@ -48,7 +48,7 @@ lint ──┘
 
 矩阵：`ubuntu-latest` / `macos-latest` / `windows-latest`，`fail-fast: false`（一个平台失败不影响其他）。
 
-执行：`cargo test --workspace`（97 个测试）。
+执行：`cargo test --workspace`（101 个测试）。
 
 > `src-tauri` 在 workspace 中被 `exclude`，因此不在此处编译。
 

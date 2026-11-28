@@ -136,9 +136,18 @@ shell 集成分两处，改其一必须同步另一处：
 **这是最容易出问题的区域**，务必阅读 [架构文档的 shell 集成章节](ARCHITECTURE.md#5-shell-集成) 并遵守以下不变量：
 
 - **原始值必须可还原**：hook 在首次托管某键时保存 `__ENVTOOLS_ORIG_<KEY>`，每轮先还原再应用。否则禁用环境会把 `PATH` 变成空串。
-- **fish 不能用字符串插值**：`set -gx PATH "/x:${PATH}"` 是语法错误。必须写 `set -gx PATH /x $PATH`。
+- **值必须转义，占位符必须保留**：这两件事互相冲突，是本节最容易写错的地方。
+  - 普通值里的 `$`、`` ` ``、`"`、`\`（bash）、`'`（fish/pwsh）必须转义或改用单引号，否则用户值里的 `$(...)` 会在 source 时**被执行**。
+  - 但 `+PATH=` 这类组合键产生的 `${PATH}` **是占位符，必须保持可展开**，因为 hook 在此之前刚把 `PATH` 还原成正确值。把它转义掉会让 `PATH` 变成字面量 `"${PATH}"`。
+  - 正确做法：写出器按 `compositions` 分支——组合键走分段拼接（段用引号包裹，占位符不加引号），普通键整体转义。参见 `write_bash` / `write_powershell` 中的 `uses_existing` 分支。
+- **fish 不能用字符串插值**：`set -gx PATH "/x:${PATH}"` 是语法错误。必须写 `set -gx PATH '/x' $PATH`。
 - **zsh 不分词**：`for k in $list` 在 zsh 只迭代一次，需 `setopt localoptions shwordsplit`；`${VAR_$x}` 会 bad substitution，用 `eval` 间接取值。
-- **状态文件首行标记**：`__ENVTOOLS_MANAGED_KEYS`（bash）/ `# __ENVTOOLS_INCOMING_KEYS`（fish、pwsh）是 hook 判断「这一轮要托管哪些键」的唯一依据。
+- **状态文件首行标记**：`__ENVTOOLS_MANAGED_KEYS`（bash）/ `# __ENVTOOLS_INCOMING_KEYS`（fish、pwsh）是 hook 判断「这一轮要托管哪些键」的唯一依据。注意 bash 的标记行本身会出现在 `managed_keys` 里，转义它无副作用。
+
+`crates/infrastructure/tests/state_writer_test.rs` 中有三条守护测试：
+`bash_writer_escapes_command_substitution_and_quotes`、
+`bash_writer_expands_placeholder_only_for_composed_keys`、
+`powershell_writer_never_expands_variables_in_values`。改动写出逻辑时它们必须保持绿色。
 
 ### 4.5 修改 hosts 同步
 
@@ -158,7 +167,7 @@ shell 集成分两处，改其一必须同步另一处：
 | Application | `crates/application/src/tests.rs` | 内存 mock Repository / Writer | 14 |
 | Infrastructure | `crates/infrastructure/tests/*_test.rs` | `tempfile` 临时目录真实读写 | 19 |
 | CLI 端到端 | `crates/cli/tests/cli_test.rs` | `assert_cmd` 起真实进程 | 14 |
-| **合计** | | | **97** |
+| **合计** | | | **101** |
 
 ### 5.2 命令
 
@@ -177,6 +186,54 @@ cargo test -p envtools-domain test_xxx      # 单测
 - `hosts sync` 写入真实 `/etc/hosts` 后的解析结果（`getent hosts <name>`）
 
 已知陷阱：状态文件用**秒级 mtime** 判断变更，同一秒内连续写入不会触发 hook。验证实时更新时，两次写入之间至少间隔 1 秒。
+
+### 5.4 在没有 Windows 机器时验证 Windows 行为
+
+Linux 上可以做三层验证，能力由弱到强：
+
+**第一层：交叉编译**（只证明能编过）
+
+```bash
+sudo apt install -y gcc-mingw-w64-x86-64
+rustup target add x86_64-pc-windows-gnu
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+  cargo build --workspace --target x86_64-pc-windows-gnu
+```
+
+**第二层：跑全部测试**（能证明逻辑正确）
+
+```bash
+sudo apt install -y --no-install-recommends wine64
+
+mkdir -p .cargo
+cat > .cargo/config.toml <<'TOML'
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+runner = "wine64"
+TOML
+
+WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all \
+  cargo test --workspace --target x86_64-pc-windows-gnu
+```
+
+> `.cargo/config.toml` 已在 `.gitignore` 中：它把 `wine64` 设成 runner，在真正的 Windows
+> 机器上会导致测试无法运行。这是**仅限本机**的配置，不要提交。
+
+**第三层：运行产物并检查生成的文件**
+
+```bash
+W=target/x86_64-pc-windows-gnu/debug/envtools.exe
+WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+  --config-dir 'Z:\tmp\wincli' group create demo
+WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+  --config-dir 'Z:\tmp\wincli' set demo +PATH=/opt/x
+WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+  --config-dir 'Z:\tmp\wincli' enable demo
+cat /tmp/wincli/active.ps1      # 检查生成内容
+```
+
+**三层都验证不了的**：PowerShell 解释器对生成脚本的运行时求值（Wine 没有 PowerShell）、
+注册表写入的 `write_system_env` 广播、UAC 提权弹窗、Tauri GUI 在 Windows 下的渲染。
 
 ---
 
