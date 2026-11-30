@@ -386,3 +386,40 @@ fn duplicate_to_existing_name_fails() {
         .failure()
         .stderr(predicate::str::contains("already exists"));
 }
+
+#[test]
+fn shell_init_bash_probes_stat_instead_of_trusting_ostype() {
+    let dir = TempDir::new().unwrap();
+    let config_dir = dir.path().join(".envtools");
+
+    // macOS with GNU coreutils installed has OSTYPE=darwin but a GNU `stat`.
+    // Selecting the flag by OS name would then always read 0 and silently
+    // disable live reload, so the hook must probe both forms.
+    envtools_cmd(&config_dir)
+        .args(["shell", "init", "bash"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("stat -c %Y"))
+        .stdout(predicate::str::contains("stat -f %m"))
+        .stdout(predicate::str::contains("linux-gnu").not());
+}
+
+#[test]
+fn pwsh_hook_parser_matches_writer_marker_format() {
+    // The state writer emits a comment-prefixed, comma-separated marker:
+    //   # __ENVTOOLS_INCOMING_KEYS A,B
+    // The CLI hook and the hook injected by src-tauri/src/lib.rs must both
+    // parse exactly that. They previously diverged (CLI missed the leading
+    // "# ", both split on space), which silently disabled key tracking.
+    let dir = TempDir::new().unwrap();
+    let config_dir = dir.path().join(".envtools");
+
+    envtools_cmd(&config_dir)
+        .args(["shell", "init", "pwsh"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            r"'^# __ENVTOOLS_INCOMING_KEYS ?(.*)$'",
+        ))
+        .stdout(predicate::str::contains("Split(',',"));
+}

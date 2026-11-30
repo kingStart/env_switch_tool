@@ -158,9 +158,10 @@ AI 协作上下文见 [AGENTS.md](AGENTS.md)。
 
 ## 已知限制
 
-- **Windows 验证不完整**：Windows 目标已交叉编译通过，101 个测试在 Wine 下全部通过，
-  生成的 `active.ps1` 与 hook 逻辑也经过验证；但**未在真实的 Windows + PowerShell 上运行过**
-  （注册表写入、UAC 提权、GUI 渲染均未覆盖）。Windows 用户请先小范围试用。
+- **Windows / macOS 验证不完整**：两个目标都已交叉编译通过，Windows 的 103 个测试也在
+  Wine 下全部通过。但**都没有在真机上运行过** —— Windows 侧未验证 PowerShell 实际求值、
+  注册表写入、UAC 提权与 GUI 渲染；macOS 侧因产物是 Mach-O，仅完成 `cargo check`，
+  `osascript` 提权、`launchctl setenv`、签名公证均无证据。请先小范围试用。
 - 状态文件按**秒级 mtime** 判断变更，同一秒内连续修改可能不触发即时刷新。
 - `hosts sync` 需要管理员权限；Linux 通过 `pkexec` 提权，需要桌面环境提供 polkit agent。
 

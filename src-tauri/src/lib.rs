@@ -115,7 +115,7 @@ function global:__envtools_apply {{
     $incoming = @()
     foreach ($line in (Get-Content $f)) {{
         if ($line -match '^# __ENVTOOLS_INCOMING_KEYS ?(.*)$') {{
-            $incoming = $matches[1].Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+            $incoming = $matches[1].Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
             break
         }}
     }}

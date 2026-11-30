@@ -154,8 +154,8 @@ pub fn group_list(repo: &dyn GroupRepository) -> Result<(), DomainError> {
     }
 
     println!(
-        "{:<20} {:<8} {:<8} {:<6} {}",
-        "NAME", "ACTIVE", "PRIO", "VARS", "HOSTS"
+        "{:<20} {:<8} {:<8} {:<6} HOSTS",
+        "NAME", "ACTIVE", "PRIO", "VARS"
     );
     println!("{}", "-".repeat(70));
     for g in &groups {
@@ -417,11 +417,11 @@ __envtools_hook() {{
     local f="$__envtools_state_file"
     [[ -f "$f" ]] || return 0
     local mtime
-    if [[ "$OSTYPE" == "linux-gnu"* ]]; then
-        mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
-    else
-        mtime=$(stat -f %m "$f" 2>/dev/null || echo 0)
-    fi
+    # Probe the option instead of trusting $OSTYPE: GNU stat (Linux, or macOS
+    # with coreutils installed) takes -c, BSD stat (stock macOS) takes -f.
+    # Selecting by OS silently yields 0 on macOS + GNU coreutils, which disables
+    # live reload entirely.
+    mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)
     if [[ "$mtime" != "$__envtools_last_mtime" ]]; then
         __envtools_apply
         __envtools_last_mtime="$mtime"
@@ -529,8 +529,10 @@ function global:__envtools_apply {{
     # keys the incoming state file will manage
     $incoming = @()
     foreach ($line in (Get-Content $f)) {{
-        if ($line -match '^__ENVTOOLS_INCOMING_KEYS (.*)$') {{
-            $incoming = $matches[1].Split(' ', [System.StringSplitOptions]::RemoveEmptyEntries)
+        # The writer emits a comment-prefixed, comma-separated marker line.
+        # Keep this in sync with the hook injected by src-tauri/src/lib.rs.
+        if ($line -match '^# __ENVTOOLS_INCOMING_KEYS ?(.*)$') {{
+            $incoming = $matches[1].Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
             break
         }}
     }}

@@ -236,7 +236,7 @@ hosts 文件路径：Windows `C:\Windows\System32\drivers\etc\hosts`，其余 `/
 | Application | `crates/application/src/tests.rs` | 内存 mock Repository / Writer | 14 |
 | Infrastructure | `crates/infrastructure/tests/*.rs` | `tempfile` 真实文件读写 | 19 |
 | CLI | `crates/cli/tests/cli_test.rs` | `assert_cmd` 真实进程 | 14 |
-| **合计** | | | **101** |
+| **合计** | | | **103** |
 
 单元测试无法覆盖的部分（见 [开发手册 §5.3](DEVELOPMENT.md#53-真机验证不能只靠单元测试的部分)）需真机验证：shell hook 的实际生效与还原、`PATH` 完整性、真实 `/etc/hosts` 解析。
 

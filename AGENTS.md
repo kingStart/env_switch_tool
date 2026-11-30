@@ -137,7 +137,7 @@ src/
 ## 5. 测试与验证
 
 ```bash
-cargo test --workspace                      # 101 个测试，必须全绿
+cargo test --workspace                      # 103 个测试，必须全绿
 cargo fmt --all -- --check
 cargo clippy --workspace -- -D warnings
 npx tsc --noEmit                            # 动前端时
@@ -179,14 +179,16 @@ npx tsc --noEmit                            # 动前端时
 |---|---|
 | Linux（bash/zsh/fish） | 已真机验证：变量生效、实时更新、PATH 合并、禁用还原、hosts 解析、特殊字符不执行 |
 | GUI（Linux） | 已真机验证：双标签页、复制、启停、主题、双语 |
-| Windows（编译 + 测试） | 交叉编译通过；101 个测试在 **Wine** 下全部通过（`cargo test --target x86_64-pc-windows-gnu`） |
+| Windows（编译 + 测试） | 交叉编译通过；103 个测试在 **Wine** 下全部通过（`cargo test --target x86_64-pc-windows-gnu`） |
 | Windows（运行时） | **部分验证**：`.exe` 可运行、生成 `active.ps1` 内容正确、hook 逻辑以等价模型验证通过 |
 | Windows（未覆盖） | **未验证**：PowerShell 解释器对生成脚本的真实求值、注册表写入与广播、UAC 提权、Tauri GUI 渲染 |
-| macOS | 未验证（无机器，也未做交叉编译验证） |
+| macOS（编译） | `cargo check --tests` 在 `aarch64-apple-darwin` 与 `x86_64-apple-darwin` 下通过 |
+| macOS（运行时） | **未验证**：Mach-O 无法在 Linux 执行，Wine 也不支持；`osascript` 提权、`launchctl setenv`、签名公证、GUI 均无证据 |
+| macOS（hook 相关） | 唯一可在 Linux 上验证的是 `stat -f %m` 语义，已用探测式写法消除 OS 判断 |
 | `hook_generator.rs` | 空占位文件，实际 hook 生成在 `crates/cli/src/commands/mod.rs` |
-| `platform/*.rs` | `SystemEnvRepository` 适配器存在但主流程未使用（依赖状态文件 + hook） |
+| `platform/*.rs` | `SystemEnvRepository` 适配器（含 macOS）存在但主流程未使用（依赖状态文件 + hook） |
 
-向用户汇报时，严格区分「编译通过」「测试通过（Wine）」「真机运行验证」。不要把 Wine 下的结果说成 Windows 真机验证。
+向用户汇报时，严格区分「编译通过」「测试通过（Wine）」「真机运行验证」。不要把 Wine 下的结果说成 Windows 真机验证，也不要把交叉 `cargo check` 说成 macOS 验证。
 
 ---
 

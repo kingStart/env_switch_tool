@@ -142,6 +142,8 @@ shell 集成分两处，改其一必须同步另一处：
   - 正确做法：写出器按 `compositions` 分支——组合键走分段拼接（段用引号包裹，占位符不加引号），普通键整体转义。参见 `write_bash` / `write_powershell` 中的 `uses_existing` 分支。
 - **fish 不能用字符串插值**：`set -gx PATH "/x:${PATH}"` 是语法错误。必须写 `set -gx PATH '/x' $PATH`。
 - **zsh 不分词**：`for k in $list` 在 zsh 只迭代一次，需 `setopt localoptions shwordsplit`；`${VAR_$x}` 会 bad substitution，用 `eval` 间接取值。
+- **`stat` 探测而非判定 OS**：GNU stat 在 Linux 与装过 coreutils 的 macOS 上都用 `-c`，BSD stat 用 `-f`。按 `$OSTYPE` 选择会在 macOS + coreutils 上恒得 0（实测复现）。
+- **三处 pwsh 解析必须同格式**：状态写出器产生 `# __ENVTOOLS_INCOMING_KEYS A,B`（注释前缀 + 逗号分隔）。`crates/cli/src/commands/mod.rs` 的 hook 与 `src-tauri/src/lib.rs` 注入的 hook 都必须按这个格式解析——曾出现 CLI 侧漏掉 `# ` 前缀且用空格分割，导致键跟踪完全失效。
 - **状态文件首行标记**：`__ENVTOOLS_MANAGED_KEYS`（bash）/ `# __ENVTOOLS_INCOMING_KEYS`（fish、pwsh）是 hook 判断「这一轮要托管哪些键」的唯一依据。注意 bash 的标记行本身会出现在 `managed_keys` 里，转义它无副作用。
 
 `crates/infrastructure/tests/state_writer_test.rs` 中有三条守护测试：
@@ -167,7 +169,7 @@ shell 集成分两处，改其一必须同步另一处：
 | Application | `crates/application/src/tests.rs` | 内存 mock Repository / Writer | 14 |
 | Infrastructure | `crates/infrastructure/tests/*_test.rs` | `tempfile` 临时目录真实读写 | 19 |
 | CLI 端到端 | `crates/cli/tests/cli_test.rs` | `assert_cmd` 起真实进程 | 14 |
-| **合计** | | | **101** |
+| **合计** | | | **103** |
 
 ### 5.2 命令
 
@@ -234,6 +236,43 @@ cat /tmp/wincli/active.ps1      # 检查生成内容
 
 **三层都验证不了的**：PowerShell 解释器对生成脚本的运行时求值（Wine 没有 PowerShell）、
 注册表写入的 `write_system_env` 广播、UAC 提权弹窗、Tauri GUI 在 Windows 下的渲染。
+
+### 5.5 macOS 验证的边界
+
+macOS **不能**照搬 Linux 的验证方式，也不能用 Wine。分级如下：
+
+| 手段 | 可行性 | 覆盖 |
+|---|---|---|
+| 交叉 `cargo check --target {aarch64,x86_64}-apple-darwin` | ✅ 无需 Apple SDK | 编译正确性、`cfg(target_os = "macos")` 分支语法 |
+| 在 Linux 上跑测试 | ❌ | 产物是 Mach-O，Linux 无法执行（Wine 也不支持） |
+| 真实 macOS | 只能真机 / CI `macos-latest` | 全部 |
+
+实际做法：
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo check --workspace --target aarch64-apple-darwin --tests
+cargo check --workspace --target x86_64-apple-darwin --tests
+```
+
+能验证的只有编译。macOS 专属代码只有三处，审查时逐一看：
+
+| 位置 | 内容 | 风险 |
+|---|---|---|
+| `crates/infrastructure/src/hosts/elevation.rs` | `osascript ... with administrator privileges` | 引号/反斜杠转义（当前路径含空格会失效） |
+| `crates/infrastructure/src/platform/macos.rs` | `launchctl setenv` + `~/.envtools_profile` | **主流程未调用**，属于未使用的适配器 |
+| bash/fish hook 的 `stat` | BSD 用 `-f`，GNU 用 `-c` | 见下方不变量 |
+
+**`stat` 不能按操作系统选择。** 早期实现用 `$OSTYPE == linux-gnu*` 判断，在「macOS 装了
+coreutils」的机器上会选错分支并恒返回 0，实时刷新静默失效（已实测复现）。现在统一为
+探测式：
+
+```bash
+mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)
+```
+
+**macOS 上仍无法验证的**：`osascript` 提权的真实弹窗、`launchctl setenv` 对 GUI 进程的效果、
+Tauri 应用在 macOS 的签名与公证、Apple Silicon 上的实际运行。
 
 ---
 
