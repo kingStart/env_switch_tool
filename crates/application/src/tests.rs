@@ -1,9 +1,9 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::model::env_group::EnvGroup;
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::repository::GroupRepository;
-use envtools_domain::service::group_policy::ResolvedEnvironment;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::env_group::EnvGroup;
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::repository::GroupRepository;
+use envshelf_domain::service::group_policy::ResolvedEnvironment;
 
 use crate::dto::{
     AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
@@ -261,7 +261,7 @@ fn disable_group_deactivates_and_syncs() {
 
 #[test]
 fn duplicate_group_copies_variables_and_hosts() {
-    use envtools_domain::model::hosts_entry::HostsEntry;
+    use envshelf_domain::model::hosts_entry::HostsEntry;
 
     let mut group = EnvGroup::with_priority("dev", "开发环境", 5);
     group
@@ -321,7 +321,7 @@ fn duplicate_nonexistent_source_fails() {
 
 #[test]
 fn add_hosts_entry_to_env_kind_group_succeeds() {
-    use envtools_domain::model::hosts_entry::HostsEntry;
+    use envshelf_domain::model::hosts_entry::HostsEntry;
 
     let mut group = EnvGroup::new("mixed", "");
     group

@@ -1,28 +1,29 @@
 use std::fs;
 use std::path::Path;
 
-use envtools_application::dto::{
+use envshelf_application::dto::{
     AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
 };
-use envtools_application::port::StateFileWriter;
-use envtools_application::use_case::disable_group::DisableGroupUseCase;
-use envtools_application::use_case::enable_group::EnableGroupUseCase;
-use envtools_application::use_case::export_import::{ExportData, ExportImportUseCase};
-use envtools_application::use_case::manage_group::ManageGroupUseCase;
-use envtools_application::use_case::manage_profile::ManageProfileUseCase;
-use envtools_application::use_case::sync_environment::SyncEnvironmentUseCase;
-use envtools_domain::error::DomainError;
-use envtools_domain::model::env_variable::PathMode;
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::repository::GroupRepository;
-use envtools_domain::service::group_policy::GroupPolicy;
-use envtools_infrastructure::TomlGroupRepository;
+use envshelf_application::port::StateFileWriter;
+use envshelf_application::use_case::disable_group::DisableGroupUseCase;
+use envshelf_application::use_case::enable_group::EnableGroupUseCase;
+use envshelf_application::use_case::export_import::{
+    ExportData, ExportImportUseCase, ImportMode, ImportOptions,
+};
+use envshelf_application::use_case::manage_group::ManageGroupUseCase;
+use envshelf_application::use_case::sync_environment::SyncEnvironmentUseCase;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::env_variable::PathMode;
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::repository::GroupRepository;
+use envshelf_domain::service::group_policy::GroupPolicy;
+use envshelf_infrastructure::TomlGroupRepository;
 
 pub fn init(config_dir: &Path, repo: &TomlGroupRepository) -> Result<(), DomainError> {
     repo.ensure_config_dir()?;
-    println!("Initialized envtools at: {}", config_dir.display());
+    println!("Initialized envshelf at: {}", config_dir.display());
 
-    if std::env::var("ENVTOOLS_SKIP_INJECT").is_ok() {
+    if std::env::var("ENVSHELF_SKIP_INJECT").is_ok() {
         return Ok(());
     }
 
@@ -30,9 +31,9 @@ pub fn init(config_dir: &Path, repo: &TomlGroupRepository) -> Result<(), DomainE
     if injected.is_empty() {
         println!();
         println!("Could not auto-detect shell profiles. Add manually:");
-        println!("  bash/zsh: eval \"$(envtools shell init bash)\"");
-        println!("  fish:     envtools shell init fish | source");
-        println!("  pwsh:     envtools shell init pwsh | Invoke-Expression");
+        println!("  bash/zsh: eval \"$(envshelf shell init bash)\"");
+        println!("  fish:     envshelf shell init fish | source");
+        println!("  pwsh:     envshelf shell init pwsh | Invoke-Expression");
     } else {
         println!();
         println!("Shell hooks auto-installed to:");
@@ -45,8 +46,8 @@ pub fn init(config_dir: &Path, repo: &TomlGroupRepository) -> Result<(), DomainE
     Ok(())
 }
 
-const HOOK_MARKER: &str = "# >>> envtools hook >>>";
-const HOOK_MARKER_END: &str = "# <<< envtools hook <<<";
+const HOOK_MARKER: &str = "# >>> envshelf hook >>>";
+const HOOK_MARKER_END: &str = "# <<< envshelf hook <<<";
 
 fn auto_inject_hooks(_config_dir: &Path) -> Vec<std::path::PathBuf> {
     let mut injected = Vec::new();
@@ -86,19 +87,20 @@ fn inject_hook_to_file(profile_path: &Path, shell_type: &str) -> Result<(), std:
         String::new()
     };
 
+    // Strip any legacy envtools hook block so the new envshelf hook takes over.
+    let existing = strip_legacy_hook_block(&existing);
+
     // Already injected
     if existing.contains(HOOK_MARKER) {
         return Ok(());
     }
 
-    let config_dir = dirs::home_dir()
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join(".envtools");
+    let config_dir = super::default_config_dir();
 
     let hook_body = match shell_type {
         "pwsh" => generate_powershell_hook(&config_dir),
-        "fish" => "envtools shell init fish | source".to_string(),
-        _ => format!("eval \"$(envtools shell init {shell_type})\""),
+        "fish" => "envshelf shell init fish | source".to_string(),
+        _ => format!("eval \"$(envshelf shell init {shell_type})\""),
     };
 
     let block = format!("\n{HOOK_MARKER}\n{hook_body}\n{HOOK_MARKER_END}\n");
@@ -110,6 +112,31 @@ fn inject_hook_to_file(profile_path: &Path, shell_type: &str) -> Result<(), std:
     let mut content = existing;
     content.push_str(&block);
     fs::write(profile_path, content)
+}
+
+/// Remove any block delimited by the legacy envtools hook markers.
+fn strip_legacy_hook_block(content: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in content.lines() {
+        let t = line.trim();
+        if t.contains(">>> envtools hook >>>") {
+            in_block = true;
+            continue;
+        }
+        if t.contains("<<< envtools hook <<<") {
+            in_block = false;
+            continue;
+        }
+        if !in_block {
+            out.push(line);
+        }
+    }
+    let mut s = out.join("\n");
+    if !s.is_empty() {
+        s.push('\n');
+    }
+    s
 }
 
 fn get_powershell_profiles() -> Vec<std::path::PathBuf> {
@@ -149,7 +176,7 @@ pub fn group_list(repo: &dyn GroupRepository) -> Result<(), DomainError> {
     let groups = uc.list_groups()?;
 
     if groups.is_empty() {
-        println!("No groups defined. Create one with: envtools group create <name>");
+        println!("No groups defined. Create one with: envshelf group create <name>");
         return Ok(());
     }
 
@@ -367,26 +394,26 @@ fn generate_bash_hook(config_dir: &Path) -> String {
     let state_file = config_dir.join("active.env");
     let sf = state_file.display();
     format!(
-        r#"# envtools shell hook (bash/zsh)
-__envtools_state_file="{sf}"
-__envtools_last_mtime=0
+        r#"# envshelf shell hook (bash/zsh)
+__envshelf_state_file="{sf}"
+__envshelf_last_mtime=0
 
-__envtools_apply() {{
-    local f="$__envtools_state_file"
+__envshelf_apply() {{
+    local f="$__envshelf_state_file"
     [[ -f "$f" ]] || return 0
 
     # zsh does not word-split unquoted expansions by default; we rely on it below.
     if [ -n "${{ZSH_VERSION:-}}" ]; then setopt localoptions shwordsplit; fi
 
     local key _vn _had _cur _incoming
-    _incoming=$(sed -n 's/^__ENVTOOLS_MANAGED_KEYS="\(.*\)"$/\1/p' "$f" | head -1)
+    _incoming=$(sed -n 's/^__ENVSHELF_MANAGED_KEYS="\(.*\)"$/\1/p' "$f" | head -1)
 
-    # 1) restore keys managed last round to their pre-envtools value
-    if [[ -n "${{__ENVTOOLS_MANAGED_KEYS:-}}" ]]; then
-        for key in $__ENVTOOLS_MANAGED_KEYS; do
-            _vn="__ENVTOOLS_HAD_$key";  eval "_had=\"\$$_vn\""
+    # 1) restore keys managed last round to their pre-envshelf value
+    if [[ -n "${{__ENVSHELF_MANAGED_KEYS:-}}" ]]; then
+        for key in $__ENVSHELF_MANAGED_KEYS; do
+            _vn="__ENVSHELF_HAD_$key";  eval "_had=\"\$$_vn\""
             if [[ "$_had" == "1" ]]; then
-                _vn="__ENVTOOLS_ORIG_$key"; eval "_cur=\"\$$_vn\""
+                _vn="__ENVSHELF_ORIG_$key"; eval "_cur=\"\$$_vn\""
                 eval "export $key=\"\$_cur\""
             else
                 unset "$key" 2>/dev/null
@@ -396,16 +423,16 @@ __envtools_apply() {{
 
     # 2) remember pristine originals the first time a key is managed
     for key in $_incoming; do
-        _vn="__ENVTOOLS_HAD_$key"; eval "_had=\"\$$_vn\""
+        _vn="__ENVSHELF_HAD_$key"; eval "_had=\"\$$_vn\""
         if [[ -z "$_had" ]]; then
             _vn="$key"
             if eval "[[ -n \"\${{$_vn+x}}\" ]]"; then
                 eval "_cur=\"\$$_vn\""
-                eval "__ENVTOOLS_HAD_$key=1"
-                eval "__ENVTOOLS_ORIG_$key=\"\$_cur\""
+                eval "__ENVSHELF_HAD_$key=1"
+                eval "__ENVSHELF_ORIG_$key=\"\$_cur\""
             else
-                eval "__ENVTOOLS_HAD_$key=0"
-                eval "__ENVTOOLS_ORIG_$key=''"
+                eval "__ENVSHELF_HAD_$key=0"
+                eval "__ENVSHELF_ORIG_$key=''"
             fi
         fi
     done
@@ -413,8 +440,8 @@ __envtools_apply() {{
     source "$f"
 }}
 
-__envtools_hook() {{
-    local f="$__envtools_state_file"
+__envshelf_hook() {{
+    local f="$__envshelf_state_file"
     [[ -f "$f" ]] || return 0
     local mtime
     # Probe the option instead of trusting $OSTYPE: GNU stat (Linux, or macOS
@@ -422,25 +449,25 @@ __envtools_hook() {{
     # Selecting by OS silently yields 0 on macOS + GNU coreutils, which disables
     # live reload entirely.
     mtime=$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f" 2>/dev/null || echo 0)
-    if [[ "$mtime" != "$__envtools_last_mtime" ]]; then
-        __envtools_apply
-        __envtools_last_mtime="$mtime"
+    if [[ "$mtime" != "$__envshelf_last_mtime" ]]; then
+        __envshelf_apply
+        __envshelf_last_mtime="$mtime"
     fi
 }}
 
 if [[ -n "$ZSH_VERSION" ]]; then
     autoload -Uz add-zsh-hook
-    add-zsh-hook precmd __envtools_hook
+    add-zsh-hook precmd __envshelf_hook
 else
     if [[ -z "$PROMPT_COMMAND" ]]; then
-        PROMPT_COMMAND="__envtools_hook"
+        PROMPT_COMMAND="__envshelf_hook"
     else
-        PROMPT_COMMAND="__envtools_hook;$PROMPT_COMMAND"
+        PROMPT_COMMAND="__envshelf_hook;$PROMPT_COMMAND"
     fi
 fi
 
 # Initial load
-__envtools_hook
+__envshelf_hook
 "#
     )
 }
@@ -449,29 +476,29 @@ fn generate_fish_hook(config_dir: &Path) -> String {
     let state_file = config_dir.join("active.fish");
     let sf = state_file.display();
     format!(
-        r#"# envtools shell hook (fish)
-set -g __envtools_state_file "{sf}"
-set -g __envtools_last_mtime 0
+        r#"# envshelf shell hook (fish)
+set -g __envshelf_state_file "{sf}"
+set -g __envshelf_last_mtime 0
 
-function __envtools_apply
-    set -l f $__envtools_state_file
+function __envshelf_apply
+    set -l f $__envshelf_state_file
     test -f $f; or return 0
 
     # keys this state file will manage, read from its marker line
     set -l incoming
     for line in (cat $f)
-        if string match -q '# __ENVTOOLS_INCOMING_KEYS*' -- $line
-            set -l rest (string replace -r '^# __ENVTOOLS_INCOMING_KEYS\s*' '' -- $line)
+        if string match -q '# __ENVSHELF_INCOMING_KEYS*' -- $line
+            set -l rest (string replace -r '^# __ENVSHELF_INCOMING_KEYS\s*' '' -- $line)
             set incoming (string split ' ' -- $rest | string match -v '')
             break
         end
     end
 
-    # 1) restore keys managed last round to their pre-envtools value
-    if set -q __ENVTOOLS_MANAGED_KEYS
-        for key in $__ENVTOOLS_MANAGED_KEYS
-            set -l hv "__ENVTOOLS_HAD_$key"
-            set -l ov "__ENVTOOLS_ORIG_$key"
+    # 1) restore keys managed last round to their pre-envshelf value
+    if set -q __ENVSHELF_MANAGED_KEYS
+        for key in $__ENVSHELF_MANAGED_KEYS
+            set -l hv "__ENVSHELF_HAD_$key"
+            set -l ov "__ENVSHELF_ORIG_$key"
             if test "$$hv" = "1"
                 set -gx $key $$ov
             else
@@ -482,15 +509,15 @@ function __envtools_apply
 
     # 2) remember pristine originals the first time a key is managed
     for key in $incoming
-        set -l hv "__ENVTOOLS_HAD_$key"
+        set -l hv "__ENVSHELF_HAD_$key"
         if not set -q $hv
             if set -q $key
                 set -gx $hv 1
-                set -l ov "__ENVTOOLS_ORIG_$key"
+                set -l ov "__ENVSHELF_ORIG_$key"
                 set -gx $ov $$key
             else
                 set -gx $hv 0
-                set -l ov "__ENVTOOLS_ORIG_$key"
+                set -l ov "__ENVSHELF_ORIG_$key"
                 set -gx $ov ''
             end
         end
@@ -499,17 +526,17 @@ function __envtools_apply
     source $f
 end
 
-function __envtools_hook --on-event fish_prompt
-    test -f $__envtools_state_file; or return 0
-    set -l mtime (stat -c %Y $__envtools_state_file 2>/dev/null; or stat -f %m $__envtools_state_file 2>/dev/null; or echo 0)
-    if test "$mtime" != "$__envtools_last_mtime"
-        __envtools_apply
-        set -g __envtools_last_mtime $mtime
+function __envshelf_hook --on-event fish_prompt
+    test -f $__envshelf_state_file; or return 0
+    set -l mtime (stat -c %Y $__envshelf_state_file 2>/dev/null; or stat -f %m $__envshelf_state_file 2>/dev/null; or echo 0)
+    if test "$mtime" != "$__envshelf_last_mtime"
+        __envshelf_apply
+        set -g __envshelf_last_mtime $mtime
     end
 end
 
 # Initial load
-__envtools_hook
+__envshelf_hook
 "#
     )
 }
@@ -518,12 +545,12 @@ fn generate_powershell_hook(config_dir: &Path) -> String {
     let state_file = config_dir.join("active.ps1");
     let sf = state_file.display();
     format!(
-        r#"# envtools shell hook (PowerShell)
-$global:__envtools_stateFile = "{sf}"
-$global:__envtools_lastMtime = [datetime]::MinValue
+        r#"# envshelf shell hook (PowerShell)
+$global:__envshelf_stateFile = "{sf}"
+$global:__envshelf_lastMtime = [datetime]::MinValue
 
-function global:__envtools_apply {{
-    $f = $global:__envtools_stateFile
+function global:__envshelf_apply {{
+    $f = $global:__envshelf_stateFile
     if (-not (Test-Path $f)) {{ return }}
 
     # keys the incoming state file will manage
@@ -531,19 +558,19 @@ function global:__envtools_apply {{
     foreach ($line in (Get-Content $f)) {{
         # The writer emits a comment-prefixed, comma-separated marker line.
         # Keep this in sync with the hook injected by src-tauri/src/lib.rs.
-        if ($line -match '^# __ENVTOOLS_INCOMING_KEYS ?(.*)$') {{
+        if ($line -match '^# __ENVSHELF_INCOMING_KEYS ?(.*)$') {{
             $incoming = $matches[1].Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
             break
         }}
     }}
 
-    # 1) restore the previous round's keys to their pre-envtools value
-    if ($env:__ENVTOOLS_MANAGED_KEYS) {{
-        foreach ($key in ($env:__ENVTOOLS_MANAGED_KEYS -split ',')) {{
+    # 1) restore the previous round's keys to their pre-envshelf value
+    if ($env:__ENVSHELF_MANAGED_KEYS) {{
+        foreach ($key in ($env:__ENVSHELF_MANAGED_KEYS -split ',')) {{
             if (-not $key) {{ continue }}
-            $had = [Environment]::GetEnvironmentVariable("__ENVTOOLS_HAD_$key")
+            $had = [Environment]::GetEnvironmentVariable("__ENVSHELF_HAD_$key")
             if ($had -eq '1') {{
-                $orig = [Environment]::GetEnvironmentVariable("__ENVTOOLS_ORIG_$key")
+                $orig = [Environment]::GetEnvironmentVariable("__ENVSHELF_ORIG_$key")
                 Set-Item "Env:\$key" $orig
             }} else {{
                 Remove-Item "Env:\$key" -ErrorAction SilentlyContinue
@@ -554,15 +581,15 @@ function global:__envtools_apply {{
     # 2) remember pristine originals the first time a key is managed
     foreach ($key in $incoming) {{
         if (-not $key) {{ continue }}
-        $hadName = "__ENVTOOLS_HAD_$key"
+        $hadName = "__ENVSHELF_HAD_$key"
         if ($null -eq [Environment]::GetEnvironmentVariable($hadName)) {{
             $cur = [Environment]::GetEnvironmentVariable($key)
             if ($null -ne $cur) {{
                 Set-Item "Env:\$hadName" '1'
-                Set-Item "Env:\__ENVTOOLS_ORIG_$key" $cur
+                Set-Item "Env:\__ENVSHELF_ORIG_$key" $cur
             }} else {{
                 Set-Item "Env:\$hadName" '0'
-                Set-Item "Env:\__ENVTOOLS_ORIG_$key" ''
+                Set-Item "Env:\__ENVSHELF_ORIG_$key" ''
             }}
         }}
     }}
@@ -570,24 +597,24 @@ function global:__envtools_apply {{
     . $f
 }}
 
-function global:__envtools_hook {{
-    if (-not (Test-Path $global:__envtools_stateFile)) {{ return }}
-    $mt = (Get-Item $global:__envtools_stateFile).LastWriteTimeUtc
-    if ($mt -ne $global:__envtools_lastMtime) {{
-        __envtools_apply
-        $global:__envtools_lastMtime = $mt
+function global:__envshelf_hook {{
+    if (-not (Test-Path $global:__envshelf_stateFile)) {{ return }}
+    $mt = (Get-Item $global:__envshelf_stateFile).LastWriteTimeUtc
+    if ($mt -ne $global:__envshelf_lastMtime) {{
+        __envshelf_apply
+        $global:__envshelf_lastMtime = $mt
     }}
 }}
 
 # Inject into prompt
-$__envtools_originalPrompt = $function:prompt
+$__envshelf_originalPrompt = $function:prompt
 function global:prompt {{
-    __envtools_hook
-    & $global:__envtools_originalPrompt
+    __envshelf_hook
+    & $global:__envshelf_originalPrompt
 }}
 
 # Initial load
-__envtools_hook
+__envshelf_hook
 "#
     )
 }
@@ -655,20 +682,74 @@ pub fn export_config(
 pub fn import_config(
     repo: &dyn GroupRepository,
     file: &Path,
-    overwrite: bool,
+    mode: &str,
+    groups: Vec<String>,
+    dry_run: bool,
 ) -> Result<(), DomainError> {
     let content = fs::read_to_string(file)
         .map_err(|e| DomainError::GroupNotFound(format!("failed to read import file: {e}")))?;
-    let data: ExportData = serde_json::from_str(&content)
-        .map_err(|e| DomainError::InvalidVariableKey(format!("invalid import file format: {e}")))?;
+    let data: ExportData = serde_json::from_str(&content).map_err(|e| {
+        DomainError::InvalidImportOption(format!("invalid import file format: {e}"))
+    })?;
 
     let uc = ExportImportUseCase::new(repo);
-    let result = uc.import(&data, overwrite)?;
+    let options = ImportOptions {
+        mode: ImportMode::parse(mode)?,
+        groups: if groups.is_empty() {
+            None
+        } else {
+            Some(groups)
+        },
+    };
 
+    // Preview first: the same code path backs `--dry-run` and the GUI dialog, so
+    // what the user selects is exactly what gets migrated.
+    let preview = uc.preview(&data)?;
     println!(
-        "Import complete: {} imported, {} skipped, {} overwritten",
-        result.imported, result.skipped, result.overwritten
+        "Config file version {}, {} environment(s):",
+        preview.version,
+        preview.groups.len()
     );
+    println!(
+        "{:<24} {:<8} {:<10} {:<8} DESCRIPTION",
+        "NAME", "VARS", "HOSTS", "EXISTS"
+    );
+    println!("{}", "-".repeat(80));
+    for g in &preview.groups {
+        println!(
+            "{:<24} {:<8} {:<10} {:<8} {}",
+            g.name,
+            g.variable_count,
+            g.hosts_count,
+            if g.exists { "yes" } else { "no" },
+            g.description
+        );
+    }
+
+    if dry_run {
+        println!(
+            "Dry run: nothing written (mode '{}').",
+            options.mode.as_str()
+        );
+        return Ok(());
+    }
+
+    let result = uc.import(&data, &options)?;
+    println!(
+        "Import complete (mode '{}'): {} imported, {} overwritten, {} skipped, {} renamed, {} failed",
+        options.mode.as_str(),
+        result.imported,
+        result.overwritten,
+        result.skipped,
+        result.renamed.len(),
+        result.failed.len()
+    );
+    for r in &result.renamed {
+        println!("  renamed: {} -> {}", r.from, r.to);
+    }
+    for f in &result.failed {
+        println!("  failed: {} ({})", f.name, f.reason);
+    }
     Ok(())
 }
 
@@ -702,8 +783,8 @@ pub fn hosts_remove(
 }
 
 pub fn hosts_sync(repo: &dyn GroupRepository) -> Result<(), DomainError> {
-    use envtools_application::port::HostsFileWriter;
-    use envtools_infrastructure::SystemHostsFileWriter;
+    use envshelf_application::port::HostsFileWriter;
+    use envshelf_infrastructure::SystemHostsFileWriter;
 
     let active_groups = repo.find_active()?;
     // An environment can carry hosts entries regardless of its (legacy) kind.
@@ -723,102 +804,5 @@ pub fn hosts_sync(repo: &dyn GroupRepository) -> Result<(), DomainError> {
             hosts_entries.len()
         );
     }
-    Ok(())
-}
-
-// --- Profile commands ---
-
-pub fn profile_list(repo: &TomlGroupRepository) -> Result<(), DomainError> {
-    use envtools_domain::repository::ProfileRepository;
-    let profiles = ProfileRepository::find_all(repo)?;
-
-    if profiles.is_empty() {
-        println!(
-            "No profiles defined. Create one with: envtools profile create <name> -g group1,group2"
-        );
-        return Ok(());
-    }
-
-    println!("{:<20} {:<40} GROUPS", "NAME", "DESCRIPTION");
-    println!("{}", "-".repeat(70));
-    for p in &profiles {
-        println!(
-            "{:<20} {:<40} {}",
-            p.name(),
-            p.description(),
-            p.group_names().join(", ")
-        );
-    }
-    Ok(())
-}
-
-pub fn profile_create(
-    repo: &TomlGroupRepository,
-    name: &str,
-    description: &str,
-    groups: Vec<String>,
-) -> Result<(), DomainError> {
-    use envtools_domain::model::profile::Profile;
-    use envtools_domain::repository::ProfileRepository;
-
-    if ProfileRepository::exists(repo, name)? {
-        return Err(DomainError::ProfileAlreadyExists(name.to_string()));
-    }
-    let mut profile = Profile::new(name, description)?;
-    profile.set_groups(groups);
-    ProfileRepository::save(repo, &profile)?;
-    println!("Created profile: {name}");
-    Ok(())
-}
-
-pub fn profile_delete(repo: &TomlGroupRepository, name: &str) -> Result<(), DomainError> {
-    use envtools_domain::repository::ProfileRepository;
-
-    if !ProfileRepository::exists(repo, name)? {
-        return Err(DomainError::ProfileNotFound(name.to_string()));
-    }
-    ProfileRepository::delete(repo, name)?;
-    println!("Deleted profile: {name}");
-    Ok(())
-}
-
-pub fn profile_show(repo: &TomlGroupRepository, name: &str) -> Result<(), DomainError> {
-    use envtools_domain::repository::ProfileRepository;
-
-    let profile = ProfileRepository::find_by_name(repo, name)?
-        .ok_or_else(|| DomainError::ProfileNotFound(name.to_string()))?;
-
-    println!("Profile: {}", profile.name());
-    println!("Description: {}", profile.description());
-    println!("Groups:");
-    if profile.group_names().is_empty() {
-        println!("  (none)");
-    } else {
-        for g in profile.group_names() {
-            println!("  - {g}");
-        }
-    }
-    Ok(())
-}
-
-pub fn profile_activate(
-    repo: &TomlGroupRepository,
-    state_writer: &dyn StateFileWriter,
-    name: &str,
-) -> Result<(), DomainError> {
-    let uc = ManageProfileUseCase::new(repo, repo, state_writer);
-    uc.activate(name)?;
-    println!("Activated profile: {name}");
-    Ok(())
-}
-
-pub fn profile_deactivate(
-    repo: &TomlGroupRepository,
-    state_writer: &dyn StateFileWriter,
-    name: &str,
-) -> Result<(), DomainError> {
-    let uc = ManageProfileUseCase::new(repo, repo, state_writer);
-    uc.deactivate(name)?;
-    println!("Deactivated profile: {name}");
     Ok(())
 }

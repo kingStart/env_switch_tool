@@ -1,8 +1,8 @@
-use envtools_domain::event::DomainEvent;
-use envtools_domain::model::env_variable::EnvVariable;
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::model::managed_group::ManagedGroup;
-use envtools_domain::model::priority::Priority;
+use envshelf_domain::event::DomainEvent;
+use envshelf_domain::model::env_variable::EnvVariable;
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::model::managed_group::ManagedGroup;
+use envshelf_domain::model::priority::Priority;
 
 type EnvGroup = ManagedGroup;
 

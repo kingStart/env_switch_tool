@@ -1,5 +1,5 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
 
 #[test]
 fn create_valid_variable() {

@@ -3,21 +3,18 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use envtools_domain::error::DomainError;
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::model::hosts_entry::HostsEntry;
-use envtools_domain::model::managed_group::ManagedGroup;
-use envtools_domain::model::priority::Priority;
-use envtools_domain::model::profile::Profile;
-use envtools_domain::repository::{GroupRepository, ProfileRepository};
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::model::hosts_entry::HostsEntry;
+use envshelf_domain::model::managed_group::ManagedGroup;
+use envshelf_domain::model::priority::Priority;
+use envshelf_domain::repository::GroupRepository;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct ConfigFile {
     #[serde(default)]
     groups: Vec<GroupEntry>,
-    #[serde(default)]
-    profiles: Vec<ProfileEntry>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -49,15 +46,6 @@ struct VariableEntry {
 struct HostsEntryEntry {
     ip: String,
     hostname: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-struct ProfileEntry {
-    name: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    groups: Vec<String>,
 }
 
 fn default_kind() -> String {
@@ -136,24 +124,6 @@ impl GroupEntry {
     }
 }
 
-impl ProfileEntry {
-    fn to_domain(&self) -> Profile {
-        Profile::from_state(
-            self.name.clone(),
-            self.description.clone(),
-            self.groups.clone(),
-        )
-    }
-
-    fn from_domain(profile: &Profile) -> Self {
-        Self {
-            name: profile.name().to_string(),
-            description: profile.description().to_string(),
-            groups: profile.group_names().to_vec(),
-        }
-    }
-}
-
 pub struct TomlGroupRepository {
     config_path: PathBuf,
 }
@@ -176,10 +146,7 @@ impl TomlGroupRepository {
 
     fn load(&self) -> Result<ConfigFile, DomainError> {
         if !self.config_path.exists() {
-            return Ok(ConfigFile {
-                groups: Vec::new(),
-                profiles: Vec::new(),
-            });
+            return Ok(ConfigFile { groups: Vec::new() });
         }
         let content = fs::read_to_string(&self.config_path)
             .map_err(|e| DomainError::GroupNotFound(format!("failed to read config: {e}")))?;
@@ -243,49 +210,5 @@ impl GroupRepository for TomlGroupRepository {
     fn exists(&self, name: &str) -> Result<bool, DomainError> {
         let config = self.load()?;
         Ok(config.groups.iter().any(|g| g.name == name))
-    }
-}
-
-impl ProfileRepository for TomlGroupRepository {
-    fn find_all(&self) -> Result<Vec<Profile>, DomainError> {
-        let config = self.load()?;
-        Ok(config.profiles.iter().map(|p| p.to_domain()).collect())
-    }
-
-    fn find_by_name(&self, name: &str) -> Result<Option<Profile>, DomainError> {
-        let config = self.load()?;
-        Ok(config
-            .profiles
-            .iter()
-            .find(|p| p.name == name)
-            .map(|p| p.to_domain()))
-    }
-
-    fn save(&self, profile: &Profile) -> Result<(), DomainError> {
-        let mut config = self.load()?;
-        let entry = ProfileEntry::from_domain(profile);
-
-        if let Some(pos) = config
-            .profiles
-            .iter()
-            .position(|p| p.name == profile.name())
-        {
-            config.profiles[pos] = entry;
-        } else {
-            config.profiles.push(entry);
-        }
-
-        self.persist(&config)
-    }
-
-    fn delete(&self, name: &str) -> Result<(), DomainError> {
-        let mut config = self.load()?;
-        config.profiles.retain(|p| p.name != name);
-        self.persist(&config)
-    }
-
-    fn exists(&self, name: &str) -> Result<bool, DomainError> {
-        let config = self.load()?;
-        Ok(config.profiles.iter().any(|p| p.name == name))
     }
 }

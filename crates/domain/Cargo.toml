@@ -1,5 +1,5 @@
 [package]
-name = "envtools-domain"
+name = "envshelf-domain"
 version.workspace = true
 edition.workspace = true
 

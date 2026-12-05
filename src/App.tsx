@@ -4,7 +4,7 @@ import { EnvironmentList } from "./components/EnvironmentList";
 import { EnvironmentEditor } from "./components/EnvironmentEditor";
 import { CreateEnvironmentModal } from "./components/CreateEnvironmentModal";
 import { DuplicateEnvironmentModal } from "./components/DuplicateEnvironmentModal";
-import { ProfileSection } from "./components/ProfileSection";
+import { MigrationModal } from "./components/MigrationModal";
 import { SettingsPanel } from "./components/SettingsPanel";
 import { useTheme } from "./hooks/useTheme";
 import { I18nCtx, getMessages, t, type Locale } from "./i18n";
@@ -22,12 +22,12 @@ interface GroupInfo {
 export default function App() {
   const { theme, setTheme } = useTheme();
   const [locale, setLocaleState] = useState<Locale>(
-    () => (localStorage.getItem("envtools-locale") as Locale) || "en"
+    () => (localStorage.getItem("envshelf-locale") as Locale) || "zh"
   );
   const messages = useMemo(() => getMessages(locale), [locale]);
   const setLocale = useCallback((l: Locale) => {
     setLocaleState(l);
-    localStorage.setItem("envtools-locale", l);
+    localStorage.setItem("envshelf-locale", l);
   }, []);
 
   const [groups, setGroups] = useState<GroupInfo[]>([]);
@@ -35,9 +35,10 @@ export default function App() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [duplicateSource, setDuplicateSource] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMigration, setShowMigration] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Bumped whenever something outside the editor changes an environment's stored
-  // state (toggle, profile activation) so the open editor refetches its detail.
+  // state (toggle, import) so the open editor refetches its detail.
   const [detailVersion, setDetailVersion] = useState(0);
   const bumpDetail = useCallback(() => setDetailVersion((v) => v + 1), []);
 
@@ -136,6 +137,15 @@ export default function App() {
                 </div>
                 <div className="flex items-center gap-1">
                   <button
+                    onClick={() => setShowMigration(true)}
+                    className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-gray-700 text-slate-400 transition-colors"
+                    title={messages.import_export}
+                  >
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1M12 4v12m0 0l-4-4m4 4l4-4" />
+                    </svg>
+                  </button>
+                  <button
                     onClick={() => setShowSettings(!showSettings)}
                     className="w-8 h-8 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-gray-700 text-slate-400 transition-colors"
                     title="Settings"
@@ -163,7 +173,6 @@ export default function App() {
                 <SettingsPanel theme={theme} setTheme={setTheme} />
               ) : (
                 <>
-                  <ProfileSection onProfileAction={() => { loadGroups(); bumpDetail(); }} />
                   <EnvironmentList
                     groups={groups}
                     selectedGroup={selectedGroup}
@@ -202,6 +211,13 @@ export default function App() {
           <CreateEnvironmentModal
             onClose={() => setShowCreateModal(false)}
             onCreate={handleCreate}
+          />
+        )}
+
+        {showMigration && (
+          <MigrationModal
+            onClose={() => setShowMigration(false)}
+            onImported={() => { loadGroups(); bumpDetail(); }}
           />
         )}
 

@@ -4,9 +4,13 @@ mod tray;
 use std::path::PathBuf;
 
 pub fn config_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".envtools")
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let new_dir = home.join(".envshelf");
+    // Compat: fall back to the legacy envshelf directory when it still exists.
+    if !new_dir.exists() && home.join(".envshelf").exists() {
+        return home.join(".envshelf");
+    }
+    new_dir
 }
 
 pub fn run() {
@@ -27,13 +31,9 @@ pub fn run() {
             commands::add_hosts_entry,
             commands::remove_hosts_entry,
             commands::sync_hosts,
-            commands::get_profiles,
-            commands::create_profile,
-            commands::delete_profile,
-            commands::activate_profile,
-            commands::deactivate_profile,
             commands::get_status,
             commands::export_config,
+            commands::preview_import,
             commands::import_config,
         ])
         .setup(|app| {
@@ -56,7 +56,13 @@ fn ensure_initialized() {
 
 #[cfg(windows)]
 fn inject_powershell_hook(config_dir: &std::path::Path) {
+    use std::os::windows::process::CommandExt;
     use std::process::Command;
+
+    // CREATE_NO_WINDOW: without it every PowerShell call flashes a black console
+    // window on top of the GUI.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
     let _ = Command::new("powershell")
         .args([
             "-ExecutionPolicy",
@@ -64,6 +70,7 @@ fn inject_powershell_hook(config_dir: &std::path::Path) {
             "-Command",
             "Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force",
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output();
 
     let home = dirs::home_dir().unwrap_or_default();
@@ -78,17 +85,18 @@ fn inject_powershell_hook(config_dir: &std::path::Path) {
         let profile = profile_dir.join("Microsoft.PowerShell_profile.ps1");
         let mut content = std::fs::read_to_string(&profile).unwrap_or_default();
 
-        // Remove old-style hook (pipe approach that doesn't work)
-        if content.contains("envtools shell init pwsh | Invoke-Expression") {
+        // Remove old-style hook (pipe approach that doesn't work) and any
+        // legacy envtools hook block so the envshelf hook takes over cleanly.
+        {
             let lines: Vec<&str> = content.lines().collect();
             let mut new_lines = Vec::new();
             let mut in_old_hook = false;
             for line in &lines {
-                if line.contains(">>> envtools hook >>>") {
+                if line.contains(">>> envtools hook >>>") || line.contains(">>> envshelf hook >>>") {
                     in_old_hook = true;
                     continue;
                 }
-                if line.contains("<<< envtools hook <<<") {
+                if line.contains("<<< envtools hook <<<") || line.contains("<<< envshelf hook <<<") {
                     in_old_hook = false;
                     continue;
                 }
@@ -99,33 +107,33 @@ fn inject_powershell_hook(config_dir: &std::path::Path) {
             content = new_lines.join("\r\n");
         }
 
-        if content.contains("__envtools_hook") {
+        if content.contains("__envshelf_hook") {
             continue;
         }
         let state_file = config_dir.join("active.ps1").display().to_string();
         let hook = format!(
             r#"
-# >>> envtools hook >>>
-$global:__envtools_stateFile = "{}"
-$global:__envtools_lastMtime = [datetime]::MinValue
-function global:__envtools_apply {{
-    $f = $global:__envtools_stateFile
+# >>> envshelf hook >>>
+$global:__envshelf_stateFile = "{}"
+$global:__envshelf_lastMtime = [datetime]::MinValue
+function global:__envshelf_apply {{
+    $f = $global:__envshelf_stateFile
     if (-not (Test-Path $f)) {{ return }}
 
     $incoming = @()
     foreach ($line in (Get-Content $f)) {{
-        if ($line -match '^# __ENVTOOLS_INCOMING_KEYS ?(.*)$') {{
+        if ($line -match '^# __ENVSHELF_INCOMING_KEYS ?(.*)$') {{
             $incoming = $matches[1].Split(',', [System.StringSplitOptions]::RemoveEmptyEntries)
             break
         }}
     }}
 
-    if ($env:__ENVTOOLS_MANAGED_KEYS) {{
-        foreach ($key in ($env:__ENVTOOLS_MANAGED_KEYS -split ',')) {{
+    if ($env:__ENVSHELF_MANAGED_KEYS) {{
+        foreach ($key in ($env:__ENVSHELF_MANAGED_KEYS -split ',')) {{
             if (-not $key) {{ continue }}
-            $had = [Environment]::GetEnvironmentVariable("__ENVTOOLS_HAD_$key")
+            $had = [Environment]::GetEnvironmentVariable("__ENVSHELF_HAD_$key")
             if ($had -eq '1') {{
-                $orig = [Environment]::GetEnvironmentVariable("__ENVTOOLS_ORIG_$key")
+                $orig = [Environment]::GetEnvironmentVariable("__ENVSHELF_ORIG_$key")
                 Set-Item "Env:\$key" $orig
             }} else {{
                 Remove-Item "Env:\$key" -ErrorAction SilentlyContinue
@@ -135,36 +143,36 @@ function global:__envtools_apply {{
 
     foreach ($key in $incoming) {{
         if (-not $key) {{ continue }}
-        $hadName = "__ENVTOOLS_HAD_$key"
+        $hadName = "__ENVSHELF_HAD_$key"
         if ($null -eq [Environment]::GetEnvironmentVariable($hadName)) {{
             $cur = [Environment]::GetEnvironmentVariable($key)
             if ($null -ne $cur) {{
                 Set-Item "Env:\$hadName" '1'
-                Set-Item "Env:\__ENVTOOLS_ORIG_$key" $cur
+                Set-Item "Env:\__ENVSHELF_ORIG_$key" $cur
             }} else {{
                 Set-Item "Env:\$hadName" '0'
-                Set-Item "Env:\__ENVTOOLS_ORIG_$key" ''
+                Set-Item "Env:\__ENVSHELF_ORIG_$key" ''
             }}
         }}
     }}
 
     . $f
 }}
-function global:__envtools_hook {{
-    if (-not (Test-Path $global:__envtools_stateFile)) {{ return }}
-    $mt = (Get-Item $global:__envtools_stateFile).LastWriteTimeUtc
-    if ($mt -ne $global:__envtools_lastMtime) {{
-        __envtools_apply
-        $global:__envtools_lastMtime = $mt
+function global:__envshelf_hook {{
+    if (-not (Test-Path $global:__envshelf_stateFile)) {{ return }}
+    $mt = (Get-Item $global:__envshelf_stateFile).LastWriteTimeUtc
+    if ($mt -ne $global:__envshelf_lastMtime) {{
+        __envshelf_apply
+        $global:__envshelf_lastMtime = $mt
     }}
 }}
-$__envtools_originalPrompt = $function:prompt
+$__envshelf_originalPrompt = $function:prompt
 function global:prompt {{
-    __envtools_hook
-    & $global:__envtools_originalPrompt
+    __envshelf_hook
+    & $global:__envshelf_originalPrompt
 }}
-__envtools_hook
-# <<< envtools hook <<<
+__envshelf_hook
+# <<< envshelf hook <<<
 "#,
             state_file
         );

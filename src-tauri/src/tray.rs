@@ -4,10 +4,10 @@ use tauri::{
     App, Manager, Wry,
 };
 
-use envtools_application::use_case::disable_group::DisableGroupUseCase;
-use envtools_application::use_case::enable_group::EnableGroupUseCase;
-use envtools_domain::repository::GroupRepository;
-use envtools_infrastructure::{FileStateWriter, TomlGroupRepository};
+use envshelf_application::use_case::disable_group::DisableGroupUseCase;
+use envshelf_application::use_case::enable_group::EnableGroupUseCase;
+use envshelf_domain::repository::GroupRepository;
+use envshelf_infrastructure::{FileStateWriter, TomlGroupRepository};
 
 use crate::config_dir;
 
@@ -24,7 +24,7 @@ pub fn setup_tray(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 
     let _tray = TrayIconBuilder::with_id("main")
         .menu(&menu)
-        .tooltip("EnvTools - Environment Manager")
+        .tooltip("EnvShelf - Environment Manager")
         .on_menu_event(move |app, event| {
             let id = event.id().as_ref();
 
@@ -91,7 +91,7 @@ fn build_tray_menu(app: &impl Manager<Wry>) -> Result<Menu<Wry>, Box<dyn std::er
 
     menu.append(&MenuItem::new(app, "", false, None::<&str>)?)?;
 
-    let show_item = MenuItem::with_id(app, "show", "Open EnvTools", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Open EnvShelf", true, None::<&str>)?;
     menu.append(&show_item)?;
 
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;

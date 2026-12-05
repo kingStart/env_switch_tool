@@ -1,6 +1,6 @@
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::model::hosts_entry::HostsEntry;
-use envtools_domain::model::managed_group::ManagedGroup;
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::model::hosts_entry::HostsEntry;
+use envshelf_domain::model::managed_group::ManagedGroup;
 
 #[test]
 fn new_group_defaults_to_env_kind() {
@@ -18,7 +18,7 @@ fn new_hosts_group_has_hosts_kind() {
 
 #[test]
 fn variables_and_hosts_entries_coexist_in_one_group() {
-    use envtools_domain::model::env_variable::EnvVariable;
+    use envshelf_domain::model::env_variable::EnvVariable;
 
     let mut group = ManagedGroup::new("fullstack", "本地全栈");
     group
@@ -34,7 +34,7 @@ fn variables_and_hosts_entries_coexist_in_one_group() {
 
 #[test]
 fn hosts_kind_group_accepts_variables() {
-    use envtools_domain::model::env_variable::EnvVariable;
+    use envshelf_domain::model::env_variable::EnvVariable;
 
     let mut group = ManagedGroup::new_hosts("legacy", "");
     let result = group.add_variable(EnvVariable::new("KEY", "val").unwrap());
@@ -54,7 +54,7 @@ fn env_kind_group_accepts_hosts_entries() {
 
 #[test]
 fn duplicate_copies_content_and_starts_inactive() {
-    use envtools_domain::model::env_variable::EnvVariable;
+    use envshelf_domain::model::env_variable::EnvVariable;
 
     let mut source = ManagedGroup::with_priority("dev", "开发环境", 7);
     source.enable();
@@ -71,7 +71,7 @@ fn duplicate_copies_content_and_starts_inactive() {
     assert_eq!(copy.description(), "开发环境");
     assert_eq!(
         copy.priority(),
-        envtools_domain::model::priority::Priority::new(7)
+        envshelf_domain::model::priority::Priority::new(7)
     );
     assert_eq!(copy.variables().len(), 1);
     assert_eq!(copy.hosts_entries().len(), 1);
@@ -83,7 +83,7 @@ fn duplicate_copies_content_and_starts_inactive() {
 
 #[test]
 fn duplicate_emits_group_created_event() {
-    use envtools_domain::event::DomainEvent;
+    use envshelf_domain::event::DomainEvent;
 
     let source = ManagedGroup::new("dev", "");
     let mut copy = source.duplicate("dev-copy");

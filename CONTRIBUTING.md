@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢参与 EnvTools。本文说明代码贡献、评审与合并的完整流程。
+感谢参与 EnvShelf。本文说明代码贡献、评审与合并的完整流程。
 
 ---
 
@@ -29,8 +29,8 @@
 
 ```bash
 # 1. Fork 并克隆
-git clone git@github.com:<you>/env_switch_tool.git
-cd env_switch_tool
+git clone git@github.com:<you>/envshelf.git
+cd envshelf
 
 # 2. 从 main 建分支（命名见 §4）
 git checkout -b feat/1234-env-duplicate

@@ -4,17 +4,21 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use envtools_infrastructure::{FileStateWriter, TomlGroupRepository};
+use envshelf_infrastructure::{FileStateWriter, TomlGroupRepository};
 
-fn default_config_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join(".envtools")
+pub(crate) fn default_config_dir() -> PathBuf {
+    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let new_dir = home.join(".envshelf");
+    // Compat: fall back to the legacy envshelf directory when it still exists.
+    if !new_dir.exists() && home.join(".envshelf").exists() {
+        return home.join(".envshelf");
+    }
+    new_dir
 }
 
 #[derive(Parser)]
 #[command(
-    name = "envtools",
+    name = "envshelf",
     version,
     about = "Environment variable group manager"
 )]
@@ -29,14 +33,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Initialize envtools configuration
+    /// Initialize envshelf configuration
     Init,
     /// Manage environment variable groups
     Group {
         #[command(subcommand)]
         action: GroupAction,
     },
-    /// Set variables in a group: envtools set <group> KEY=VALUE ...
+    /// Set variables in a group: envshelf set <group> KEY=VALUE ...
     Set {
         group: String,
         #[arg(required = true)]
@@ -70,11 +74,6 @@ enum Commands {
         #[command(subcommand)]
         action: HostsAction,
     },
-    /// Manage profiles (group collections)
-    Profile {
-        #[command(subcommand)]
-        action: ProfileAction,
-    },
     /// Export configuration to JSON file
     Export {
         /// Output file path (default: stdout)
@@ -84,13 +83,19 @@ enum Commands {
         #[arg(short, long)]
         groups: Vec<String>,
     },
-    /// Import configuration from JSON file
+    /// Import configuration from a JSON file (migrate per environment)
     Import {
         /// Input file path
         file: PathBuf,
-        /// Overwrite existing groups
+        /// Conflict strategy: skip | overwrite | rename
+        #[arg(long, default_value = "skip")]
+        mode: String,
+        /// Migrate only these environments (comma separated, repeatable)
+        #[arg(short, long, value_delimiter = ',')]
+        groups: Vec<String>,
+        /// Only print what would be migrated, write nothing
         #[arg(long, default_value_t = false)]
-        overwrite: bool,
+        dry_run: bool,
     },
 }
 
@@ -129,29 +134,6 @@ enum HostsAction {
     Remove { group: String, hostname: String },
     /// Sync active hosts groups to system hosts file
     Sync,
-}
-
-#[derive(Subcommand)]
-enum ProfileAction {
-    /// List all profiles
-    List,
-    /// Create a new profile
-    Create {
-        name: String,
-        #[arg(short, long, default_value = "")]
-        description: String,
-        /// Comma-separated group names
-        #[arg(short, long, value_delimiter = ',')]
-        groups: Vec<String>,
-    },
-    /// Delete a profile
-    Delete { name: String },
-    /// Show profile details
-    Show { name: String },
-    /// Activate all groups in a profile
-    Activate { name: String },
-    /// Deactivate all groups in a profile
-    Deactivate { name: String },
 }
 
 #[derive(Subcommand)]
@@ -225,22 +207,6 @@ fn main() {
             }
             HostsAction::Sync => commands::hosts_sync(&repo),
         },
-        Commands::Profile { action } => match action {
-            ProfileAction::List => commands::profile_list(&repo),
-            ProfileAction::Create {
-                name,
-                description,
-                groups,
-            } => commands::profile_create(&repo, &name, &description, groups),
-            ProfileAction::Delete { name } => commands::profile_delete(&repo, &name),
-            ProfileAction::Show { name } => commands::profile_show(&repo, &name),
-            ProfileAction::Activate { name } => {
-                commands::profile_activate(&repo, &state_writer, &name)
-            }
-            ProfileAction::Deactivate { name } => {
-                commands::profile_deactivate(&repo, &state_writer, &name)
-            }
-        },
         Commands::Export { output, groups } => {
             let filter = if groups.is_empty() {
                 None
@@ -249,7 +215,12 @@ fn main() {
             };
             commands::export_config(&repo, output.as_deref(), filter.as_deref())
         }
-        Commands::Import { file, overwrite } => commands::import_config(&repo, &file, overwrite),
+        Commands::Import {
+            file,
+            mode,
+            groups,
+            dry_run,
+        } => commands::import_config(&repo, &file, &mode, groups, dry_run),
     };
 
     if let Err(e) = result {

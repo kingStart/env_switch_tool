@@ -1,7 +1,7 @@
 {
-  "productName": "EnvTools",
+  "productName": "EnvShelf",
   "version": "0.1.0",
-  "identifier": "com.envtools.app",
+  "identifier": "com.envshelf.app",
   "build": {
     "frontendDist": "../src/dist",
     "devUrl": "http://localhost:5173",
@@ -12,7 +12,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "EnvTools - Environment Variable Manager",
+        "title": "EnvShelf - Environment Variable Manager",
         "width": 900,
         "height": 650,
         "resizable": true,
@@ -26,8 +26,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "appimage", "deb", "rpm", "dmg"],
-    "externalBin": ["binaries/envtools"],
+    "targets": "all",
+    "externalBin": ["binaries/envshelf"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -44,6 +44,9 @@
       "minimumSystemVersion": "10.15"
     },
     "linux": {
+      "deb": {
+        "depends": []
+      },
       "appimage": {
         "bundleMediaFramework": false
       }

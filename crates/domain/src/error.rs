@@ -20,12 +20,9 @@ pub enum DomainError {
     #[error("invalid hosts entry: {0}")]
     InvalidHostsEntry(String),
 
-    #[error("profile '{0}' not found")]
-    ProfileNotFound(String),
-
-    #[error("profile '{0}' already exists")]
-    ProfileAlreadyExists(String),
-
     #[error("elevation required to modify hosts file")]
     ElevationRequired,
+
+    #[error("invalid import option: {0}")]
+    InvalidImportOption(String),
 }

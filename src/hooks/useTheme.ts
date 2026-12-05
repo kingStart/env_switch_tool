@@ -13,12 +13,12 @@ function applyTheme(theme: Theme) {
 
 export function useTheme() {
   const [theme, setThemeState] = useState<Theme>(() => {
-    return (localStorage.getItem("envtools-theme") as Theme) || "system";
+    return (localStorage.getItem("envshelf-theme") as Theme) || "system";
   });
 
   const setTheme = useCallback((t: Theme) => {
     setThemeState(t);
-    localStorage.setItem("envtools-theme", t);
+    localStorage.setItem("envshelf-theme", t);
     applyTheme(t);
   }, []);
 

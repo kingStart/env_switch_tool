@@ -12,7 +12,7 @@ src/dist/
 dist/
 
 # Tauri sidecar binaries (built by CI, not source)
-src-tauri/binaries/envtools-*
+src-tauri/binaries/envshelf-*
 
 # OS files
 .DS_Store

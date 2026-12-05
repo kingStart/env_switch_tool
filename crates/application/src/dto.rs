@@ -1,5 +1,5 @@
-use envtools_domain::model::env_variable::PathMode;
-use envtools_domain::model::group_kind::GroupKind;
+use envshelf_domain::model::env_variable::PathMode;
+use envshelf_domain::model::group_kind::GroupKind;
 
 #[derive(Debug, Clone)]
 pub struct CreateGroupRequest {
@@ -63,13 +63,6 @@ pub struct VariableInfo {
 pub struct HostsEntryInfo {
     pub ip: String,
     pub hostname: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct ProfileInfo {
-    pub name: String,
-    pub description: String,
-    pub group_names: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

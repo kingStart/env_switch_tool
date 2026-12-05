@@ -2,7 +2,7 @@
 
 ## 1. 概述
 
-EnvTools 采用 DDD 分层 + TDD 驱动。核心目标：把「一套开发环境」建模为可启停、可叠加、可还原的状态，并让已打开的终端无需重启即可感知变化。
+EnvShelf 采用 DDD 分层 + TDD 驱动。核心目标：把「一套开发环境」建模为可启停、可叠加、可还原的状态，并让已打开的终端无需重启即可感知变化。
 
 | 项 | 值 |
 |---|---|
@@ -38,10 +38,10 @@ EnvTools 采用 DDD 分层 + TDD 驱动。核心目标：把「一套开发环�
 
 | 层 | crate | 职责 | 外部依赖 |
 |---|---|---|---|
-| Domain | `envtools-domain` | 聚合根、值对象、领域服务、`GroupRepository` / `ProfileRepository` / `SystemEnvRepository` trait、领域事件 | 仅 `thiserror`、`chrono` |
-| Application | `envtools-application` | 6 个 Use Case、DTO、`StateFileWriter` / `HostsFileWriter` / `ElevationService` Port | domain |
-| Infrastructure | `envtools-infrastructure` | `TomlGroupRepository`、`FileStateWriter`、`SystemHostsFileWriter`、`PlatformElevationService`、平台 env adapter | domain、application |
-| Interface | `envtools-cli`、`src-tauri` | clap 命令路由、Tauri IPC、React UI | 全部 |
+| Domain | `envshelf-domain` | 聚合根、值对象、领域服务、`GroupRepository` / `SystemEnvRepository` trait、领域事件 | 仅 `thiserror`、`chrono` |
+| Application | `envshelf-application` | 6 个 Use Case、DTO、`StateFileWriter` / `HostsFileWriter` / `ElevationService` Port | domain |
+| Infrastructure | `envshelf-infrastructure` | `TomlGroupRepository`、`FileStateWriter`、`SystemHostsFileWriter`、`PlatformElevationService`、平台 env adapter | domain、application |
+| Interface | `envshelf-cli`、`src-tauri` | clap 命令路由、Tauri IPC、React UI | 全部 |
 
 ---
 
@@ -85,13 +85,22 @@ pub struct ManagedGroup {
 
 > 历史说明：早期版本用 `kind` 区分「变量组」与「hosts 组」，二者互斥。现已统一为单一环境模型，`kind` 保留在配置文件中以免破坏旧配置，读取后不参与任何逻辑分支。
 
-### 3.3 `Profile`（聚合根）
+### 3.3 配置迁移（导入 / 导出）
+
+配置文件是纯 JSON（`version: 2`），迁移以**环境**为单位：
 
 ```rust
-pub struct Profile { name, description, groups: Vec<String> }
+pub enum ImportMode { Skip, Overwrite, Rename }
+
+pub struct ImportOptions {
+    pub mode: ImportMode,
+    pub groups: Option<Vec<String>>, // None = 文件内全部环境
+}
 ```
 
-激活 = 逐个 enable 其成员环境；停用 = 逐个 disable。**叠加语义**：不影响非成员环境的启用状态。
+- `preview()` 只读：列出文件中的环境与本地是否已存在，供 `--dry-run` 与 GUI 勾选使用。
+- `import()` 先按 `groups` 过滤（未选中的计入 `skipped`），再按 `mode` 处理同名冲突；`rename` 生成 `<name>-imported[-N]`。
+- `version` 必须落在 `1..=2`，否则整次导入失败；变量非法时整组计入 `failed` 并给出原因，**不静默丢字段**。
 
 ### 3.4 领域服务 `GroupPolicy`
 
@@ -128,14 +137,14 @@ pub struct ValueComposition {
 ### 4.1 启用环境
 
 ```
-envtools enable <name>
+envshelf enable <name>
   → EnableGroupUseCase::execute
       ├─ repo.find_by_name → group.enable() → repo.save
       └─ SyncEnvironmentUseCase::execute
             ├─ repo.find_active
             ├─ GroupPolicy::resolve(active, ":")
             └─ FileStateWriter
-                  ├─ write_bash   → ~/.envtools/active.env
+                  ├─ write_bash   → ~/.envshelf/active.env
                   ├─ write_powershell → active.ps1
                   ├─ write_fish   → active.fish
                   └─ write_system_env（仅 Windows：写注册表 + 广播）
@@ -155,7 +164,7 @@ envtools enable <name>
 
 ### 4.3 禁用与还原
 
-禁用后重新解析，托管键集合可能为空。hook 依据上一轮记录的 `__ENVTOOLS_ORIG_<KEY>` 把变量还原到**被接管前的值**。
+禁用后重新解析，托管键集合可能为空。hook 依据上一轮记录的 `__ENVSHELF_ORIG_<KEY>` 把变量还原到**被接管前的值**。
 
 这是本项目最关键的语义：**禁用不等于清空**。若简单 `unset PATH`，用户的 shell 会立刻失去 `PATH`，连 `bash` 都找不到。
 
@@ -168,7 +177,7 @@ envtools enable <name>
 **bash / zsh**（`active.env`）：
 
 ```bash
-__ENVTOOLS_MANAGED_KEYS="PATH API_URL"
+__ENVSHELF_MANAGED_KEYS="PATH API_URL"
 export API_URL="http://api.local"
 export PATH="/opt/bin:${PATH}"
 ```
@@ -176,8 +185,8 @@ export PATH="/opt/bin:${PATH}"
 **fish**（`active.fish`）——注意无字符串插值：
 
 ```fish
-# __ENVTOOLS_INCOMING_KEYS API_URL PATH
-set -gx __ENVTOOLS_MANAGED_KEYS API_URL PATH
+# __ENVSHELF_INCOMING_KEYS API_URL PATH
+set -gx __ENVSHELF_MANAGED_KEYS API_URL PATH
 set -gx API_URL "http://api.local"
 set -gx PATH /opt/bin $PATH
 ```
@@ -185,8 +194,8 @@ set -gx PATH /opt/bin $PATH
 **PowerShell**（`active.ps1`）：
 
 ```powershell
-# __ENVTOOLS_INCOMING_KEYS API_URL,PATH
-$env:__ENVTOOLS_MANAGED_KEYS = "API_URL,PATH"
+# __ENVSHELF_INCOMING_KEYS API_URL,PATH
+$env:__ENVSHELF_MANAGED_KEYS = "API_URL,PATH"
 $env:API_URL = "http://api.local"
 $env:PATH = "/opt/bin;$env:PATH"
 ```
@@ -200,7 +209,7 @@ $env:PATH = "/opt/bin;$env:PATH"
 | fish | `~/.config/fish/config.fish` | `--on-event fish_prompt` |
 | PowerShell | `$PROFILE` | 包装 `prompt` 函数 |
 
-标记：`# >>> envtools hook >>>` … `# <<< envtools hook <<<`，重复注入时跳过。
+标记：`# >>> envshelf hook >>>` … `# <<< envshelf hook <<<`，重复注入时跳过。
 
 ### 5.3 跨 shell 不变量
 

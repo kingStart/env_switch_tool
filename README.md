@@ -1,9 +1,11 @@
-# EnvTools
+# EnvShelf
 
-[![CI](https://github.com/kingStart/env_switch_tool/actions/workflows/ci.yml/badge.svg)](https://github.com/kingStart/env_switch_tool/actions/workflows/ci.yml)
+[![CI](https://github.com/kingStart/envshelf/actions/workflows/ci.yml/badge.svg)](https://github.com/kingStart/envshelf/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 跨平台开发环境切换工具。**一个环境同时承载环境变量与 hosts 域名映射**，一键启用/禁用，已打开的终端实时生效，无需重启。
+
+> 命名：项目现名 **EnvShelf**，配置目录为 `~/.envshelf`。旧版本（`envtools`）的 `~/.envtools` 目录会被自动识别并在新目录不存在时继续使用，可手动重命名为 `~/.envshelf` 完成迁移。
 
 支持 CLI 与 GUI 双形态，覆盖 bash / zsh / fish / PowerShell。
 
@@ -13,7 +15,7 @@
 
 日常开发常在多套配置间切换：本地全栈需要 `api.local → 127.0.0.1` 同时把 `API_URL` 指向本地；切到预发又要整套换掉。传统做法是手动改 `/etc/hosts`、手改 `~/.bashrc`、再 `source` 一遍——易错、不可回滚、已开的终端还得重开。
 
-EnvTools 把这些收进「环境」这一个概念：
+EnvShelf 把这些收进「环境」这一个概念：
 
 - 一个环境 = 环境变量 + 域名映射（**不再二选一**）
 - 启用即生效，禁用即还原（保留你原本的值，不是清空）
@@ -31,10 +33,10 @@ EnvTools 把这些收进「环境」这一个概念：
 | 三种合并模式 | `override` 覆盖 / `prepend` 前置 / `append` 追加 |
 | 优先级冲突解决 | 多环境定义同一变量时，高优先级胜出 |
 | 环境复制 | 一键复制环境（含全部内容），副本默认未启用 |
-| Profile 场景 | 多个环境绑定为一套场景，一键启停 |
-| Hosts 标记块 | 只替换 `# >>> envtools managed >>>` 块内内容，不碰手写条目 |
+| 导入模式 | 导入时按环境选择 `skip` / `overwrite` / `rename`，支持 `--dry-run` 预览 |
+| Hosts 标记块 | 只替换 `# >>> envshelf managed >>>` 块内内容，不碰手写条目 |
 | 跨平台 | Windows / Linux / macOS；bash / zsh / fish / PowerShell |
-| 导入导出 | JSON 格式，便于团队共享与迁移 |
+| 配置迁移 | JSON 格式（`version: 2`），CLI 与 GUI 均可按环境迁移 |
 | 双形态 | CLI + Tauri GUI（含系统托盘） |
 
 ---
@@ -43,13 +45,13 @@ EnvTools 把这些收进「环境」这一个概念：
 
 ### 从 Release 下载
 
-到 [Releases](https://github.com/kingStart/env_switch_tool/releases) 下载对应平台的 CLI 二进制或 GUI 安装包。
+到 [Releases](https://github.com/kingStart/envshelf/releases) 下载对应平台的 CLI 二进制或 GUI 安装包。
 
 ### 从源码编译
 
 ```bash
-git clone https://github.com/kingStart/env_switch_tool.git
-cd env_switch_tool
+git clone https://github.com/kingStart/envshelf.git
+cd envshelf
 
 # CLI
 cargo install --path crates/cli
@@ -62,7 +64,7 @@ cd src-tauri && cargo build --release
 ### 初始化（仅一次）
 
 ```bash
-envtools init
+envshelf init
 ```
 
 自动识别 shell 并把 hook 注入 `~/.bashrc` / `~/.zshrc` / `~/.config/fish/config.fish` / PowerShell profile。重启终端后生效。
@@ -75,26 +77,26 @@ envtools init
 
 ```bash
 # 创建一个环境
-envtools group create local-fullstack -d "本地全栈开发" -p 10
+envshelf group create local-fullstack -d "本地全栈开发" -p 10
 
 # 环境变量（PATH 前置用 + 前缀，追加用 +=）
-envtools set local-fullstack API_URL=http://api.local
-envtools set local-fullstack +PATH=/opt/local/bin
+envshelf set local-fullstack API_URL=http://api.local
+envshelf set local-fullstack +PATH=/opt/local/bin
 
 # 同一个环境里加域名映射
-envtools hosts add local-fullstack 127.0.0.1 api.local
-envtools hosts add local-fullstack 127.0.0.1 db.local
+envshelf hosts add local-fullstack 127.0.0.1 api.local
+envshelf hosts add local-fullstack 127.0.0.1 db.local
 
 # 启用：变量立即生效；hosts 需同步到系统文件（要管理员权限）
-envtools enable local-fullstack
-sudo envtools hosts sync
+envshelf enable local-fullstack
+sudo envshelf hosts sync
 
 # 验证
 echo $API_URL          # → http://api.local
 getent hosts api.local # → 127.0.0.1 api.local
 
 # 复制一份做预发
-envtools group duplicate local-fullstack local-fullstack-staging
+envshelf group duplicate local-fullstack local-fullstack-staging
 ```
 
 完整命令参考见 [docs/USER_GUIDE.md](docs/USER_GUIDE.md)。
@@ -115,10 +117,10 @@ envtools group duplicate local-fullstack local-fullstack-staging
 ## 工作原理
 
 ```
-envtools enable <env>
+envshelf enable <env>
    ├─ config.toml 标记 active = true
    ├─ 合并所有已启用环境（按优先级）
-   └─ 写出状态文件 ~/.envtools/active.env / .fish / .ps1
+   └─ 写出状态文件 ~/.envshelf/active.env / .fish / .ps1
               │
               ▼
 已打开的终端（每次提示符）
@@ -137,7 +139,7 @@ hook 的常态开销是**一次 `stat` 调用**，文件未变则不做任何事
 |---|---|
 | [用户指南](docs/USER_GUIDE.md) | 完整使用说明与 CLI 参考 |
 | [架构设计](docs/ARCHITECTURE.md) | 分层架构、领域模型、数据流 |
-| [Hosts 与 Profile](docs/HOSTS_PROFILE.md) | 两大功能专题 |
+| [Hosts 与配置迁移](docs/HOSTS_PROFILE.md) | 两大功能专题 |
 | [开发手册](docs/DEVELOPMENT.md) | 构建、测试、二次开发 |
 | [贡献指南](CONTRIBUTING.md) | 分支、提交、PR 与评审流程 |
 | [CI/CD](docs/githubAction.md) | 流水线说明 |

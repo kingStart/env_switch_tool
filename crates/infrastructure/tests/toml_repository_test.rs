@@ -1,9 +1,9 @@
 use tempfile::TempDir;
 
-use envtools_domain::model::env_group::EnvGroup;
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
-use envtools_domain::repository::GroupRepository;
-use envtools_infrastructure::TomlGroupRepository;
+use envshelf_domain::model::env_group::EnvGroup;
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::repository::GroupRepository;
+use envshelf_infrastructure::TomlGroupRepository;
 
 fn setup() -> (TempDir, TomlGroupRepository) {
     let dir = TempDir::new().unwrap();
@@ -143,7 +143,7 @@ hostname = "api.local"
 
 #[test]
 fn save_round_trips_group_with_both_content_kinds() {
-    use envtools_domain::model::hosts_entry::HostsEntry;
+    use envshelf_domain::model::hosts_entry::HostsEntry;
 
     let (_dir, repo) = setup();
     let mut group = EnvGroup::new("mixed", "两种内容");

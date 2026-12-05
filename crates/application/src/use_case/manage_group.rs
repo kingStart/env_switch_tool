@@ -1,8 +1,8 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
-use envtools_domain::model::hosts_entry::HostsEntry;
-use envtools_domain::model::managed_group::ManagedGroup;
-use envtools_domain::repository::GroupRepository;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::model::hosts_entry::HostsEntry;
+use envshelf_domain::model::managed_group::ManagedGroup;
+use envshelf_domain::repository::GroupRepository;
 
 use crate::dto::{
     AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,

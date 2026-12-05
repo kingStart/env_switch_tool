@@ -1,18 +1,19 @@
 use serde::Serialize;
 
-use envtools_application::dto::{
+use envshelf_application::dto::{
     AddHostsEntryRequest, AddVariableRequest, CreateGroupRequest, DuplicateGroupRequest,
 };
-use envtools_application::use_case::disable_group::DisableGroupUseCase;
-use envtools_application::use_case::enable_group::EnableGroupUseCase;
-use envtools_application::use_case::export_import::{ExportData, ExportImportUseCase};
-use envtools_application::use_case::manage_group::ManageGroupUseCase;
-use envtools_application::use_case::manage_profile::ManageProfileUseCase;
-use envtools_domain::model::env_variable::PathMode;
-use envtools_domain::model::group_kind::GroupKind;
-use envtools_domain::repository::{GroupRepository, ProfileRepository};
-use envtools_domain::service::group_policy::GroupPolicy;
-use envtools_infrastructure::{FileStateWriter, TomlGroupRepository};
+use envshelf_application::use_case::disable_group::DisableGroupUseCase;
+use envshelf_application::use_case::enable_group::EnableGroupUseCase;
+use envshelf_application::use_case::export_import::{
+    ExportData, ExportImportUseCase, ImportMode, ImportOptions, ImportPreview, ImportResult,
+};
+use envshelf_application::use_case::manage_group::ManageGroupUseCase;
+use envshelf_domain::model::env_variable::PathMode;
+use envshelf_domain::model::group_kind::GroupKind;
+use envshelf_domain::repository::GroupRepository;
+use envshelf_domain::service::group_policy::GroupPolicy;
+use envshelf_infrastructure::{FileStateWriter, TomlGroupRepository};
 
 use crate::config_dir;
 
@@ -58,13 +59,6 @@ pub struct VariableInfo {
 pub struct HostsEntryInfo {
     pub ip: String,
     pub hostname: String,
-}
-
-#[derive(Serialize)]
-pub struct ProfileInfo {
-    pub name: String,
-    pub description: String,
-    pub group_names: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -234,8 +228,8 @@ pub fn remove_hosts_entry(group_name: String, hostname: String) -> Result<(), St
 
 #[tauri::command]
 pub fn sync_hosts() -> Result<(), String> {
-    use envtools_application::port::HostsFileWriter;
-    use envtools_infrastructure::SystemHostsFileWriter;
+    use envshelf_application::port::HostsFileWriter;
+    use envshelf_infrastructure::SystemHostsFileWriter;
 
     let r = repo();
     let active_groups = r.find_active().map_err(|e| e.to_string())?;
@@ -253,66 +247,13 @@ pub fn sync_hosts() -> Result<(), String> {
     }
 }
 
-// --- Profile commands ---
-
-#[tauri::command]
-pub fn get_profiles() -> Result<Vec<ProfileInfo>, String> {
-    let r = repo();
-    let profiles = ProfileRepository::find_all(&r).map_err(|e| e.to_string())?;
-    Ok(profiles
-        .into_iter()
-        .map(|p| ProfileInfo {
-            name: p.name().to_string(),
-            description: p.description().to_string(),
-            group_names: p.group_names().to_vec(),
-        })
-        .collect())
-}
-
-#[tauri::command]
-pub fn create_profile(
-    name: String,
-    description: String,
-    group_names: Vec<String>,
-) -> Result<(), String> {
-    let r = repo();
-    let w = writer();
-    let uc = ManageProfileUseCase::new(&r, &r, &w);
-    uc.create(&name, &description, group_names)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn delete_profile(name: String) -> Result<(), String> {
-    let r = repo();
-    let w = writer();
-    let uc = ManageProfileUseCase::new(&r, &r, &w);
-    uc.delete(&name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn activate_profile(name: String) -> Result<(), String> {
-    let r = repo();
-    let w = writer();
-    let uc = ManageProfileUseCase::new(&r, &r, &w);
-    uc.activate(&name).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn deactivate_profile(name: String) -> Result<(), String> {
-    let r = repo();
-    let w = writer();
-    let uc = ManageProfileUseCase::new(&r, &r, &w);
-    uc.deactivate(&name).map_err(|e| e.to_string())
-}
-
 fn sync_active_env(repo: &dyn GroupRepository) -> Result<(), String> {
     let active = repo.find_active().map_err(|e| e.to_string())?;
     if active.is_empty() {
         return Ok(());
     }
     let w = writer();
-    use envtools_application::use_case::sync_environment::SyncEnvironmentUseCase;
+    use envshelf_application::use_case::sync_environment::SyncEnvironmentUseCase;
     SyncEnvironmentUseCase::new(repo, &w)
         .execute()
         .map_err(|e| e.to_string())
@@ -352,15 +293,36 @@ pub fn export_config(groups: Option<Vec<String>>) -> Result<String, String> {
     serde_json::to_string_pretty(&data).map_err(|e| e.to_string())
 }
 
+/// Parse an import file and report which environments it contains.
+///
+/// The GUI dialog uses this to scope the migration per environment before
+/// anything is written; `import_config` then migrates only the selected names.
 #[tauri::command]
-pub fn import_config(json_data: String, overwrite: bool) -> Result<String, String> {
+pub fn preview_import(json_data: String) -> Result<ImportPreview, String> {
     let data: ExportData =
         serde_json::from_str(&json_data).map_err(|e| format!("invalid format: {e}"))?;
     let r = repo();
     let uc = ExportImportUseCase::new(&r);
-    let result = uc.import(&data, overwrite).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "Imported: {}, Skipped: {}, Overwritten: {}",
-        result.imported, result.skipped, result.overwritten
-    ))
+    uc.preview(&data).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn import_config(
+    json_data: String,
+    mode: String,
+    groups: Vec<String>,
+) -> Result<ImportResult, String> {
+    let data: ExportData =
+        serde_json::from_str(&json_data).map_err(|e| format!("invalid format: {e}"))?;
+    let options = ImportOptions {
+        mode: ImportMode::parse(&mode).map_err(|e| e.to_string())?,
+        groups: if groups.is_empty() {
+            None
+        } else {
+            Some(groups)
+        },
+    };
+    let r = repo();
+    let uc = ExportImportUseCase::new(&r);
+    uc.import(&data, &options).map_err(|e| e.to_string())
 }

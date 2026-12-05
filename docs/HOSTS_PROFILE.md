@@ -1,4 +1,4 @@
-# Hosts 域名映射与 Profile 场景
+# Hosts 域名映射与配置迁移
 
 本文深入说明这两项功能的**行为细节与设计约束**。命令速查见 [用户指南](USER_GUIDE.md#7-域名映射hosts)。
 
@@ -11,10 +11,10 @@
 早期版本把「环境变量组」与「hosts 组」建模为互斥的两种类型。当前版本已统一：**任一环境都可同时持有环境变量与域名映射**。
 
 ```bash
-envtools group create local-services -d "本地微服务域名"
-envtools set local-services API_GATEWAY=http://api.local
-envtools hosts add local-services 127.0.0.1 api.local
-envtools hosts add local-services 127.0.0.1 auth.local
+envshelf group create local-services -d "本地微服务域名"
+envshelf set local-services API_GATEWAY=http://api.local
+envshelf hosts add local-services 127.0.0.1 api.local
+envshelf hosts add local-services 127.0.0.1 auth.local
 ```
 
 > 配置文件中的 `kind` 字段仅用于兼容旧配置，不参与任何判断。
@@ -37,11 +37,11 @@ envtools hosts add local-services 127.0.0.1 auth.local
 127.0.0.1 localhost
 127.0.1.1 my-machine
 
-# >>> envtools managed >>>
+# >>> envshelf managed >>>
 127.0.0.1 api.local
 127.0.0.1 auth.local
 10.0.0.5 db.local
-# <<< envtools managed <<<
+# <<< envshelf managed <<<
 ```
 
 约束：
@@ -55,7 +55,7 @@ envtools hosts add local-services 127.0.0.1 auth.local
 | 平台 | 机制 | 用户体验 |
 |---|---|---|
 | Windows | `Start-Process -Verb RunAs` | UAC 弹窗 |
-| Linux | `pkexec <envtools> ...` | polkit 认证弹窗（需桌面提供 agent） |
+| Linux | `pkexec <envshelf> ...` | polkit 认证弹窗（需桌面提供 agent） |
 | macOS | `osascript ... with administrator privileges` | 系统密码弹窗 |
 
 无图形环境（如 SSH、容器）时 `pkexec` 可能失败，此时请直接用 `sudo` 运行 `hosts sync`。
@@ -69,48 +69,25 @@ envtools hosts add local-services 127.0.0.1 auth.local
 
 ---
 
-## 2. Profile 场景
+## 2. 配置迁移（导入 / 导出）
 
-### 2.1 概念
+配置文件是纯 JSON（`version: 2`），迁移**以环境为单位**，不是整份覆盖：
 
-Profile 是环境的具名集合。它不复制内容，只持有环境名列表：
-
-```toml
-[[profiles]]
-name = "fullstack-dev"
-description = "全栈开发环境"
-groups = ["nodejs-env", "local-dns", "python-ml"]
-```
-
-### 2.2 激活语义
-
-- `activate`：对每个成员执行 enable，**再同步一次**环境状态
-- `deactivate`：对每个成员执行 disable
-- **叠加**：不触碰非成员环境。若成员中某个已被其他方式启用，激活是幂等的
-
-### 2.3 使用场景
-
-| 场景 | 配置 |
+| 能力 | 说明 |
 |---|---|
-| 按技术栈切换 | `node-dev`、`java-dev`、`go-dev` 各自一套 profile |
-| 按项目切换 | 每个项目一个 profile，绑定其所需的环境与域名 |
-| 环境隔离 | `staging` profile 与 `prod` profile 互斥使用 |
+| 预览 | `import <file> --dry-run` 列出文件中的环境与本地是否已存在，不写盘 |
+| 按环境选择 | `--groups a,b` 只迁移指定环境，其余计入 `skipped` |
+| 冲突模式 | `skip`（默认）/ `overwrite` / `rename`（`<name>-imported`） |
+| 失败可见 | 变量非法时整组 `failed` 并给出原因，不静默丢字段 |
+| 版本校验 | `version` 不在 `1..=2` 时拒绝导入 |
 
-### 2.4 GUI 操作
-
-左侧「场景」区域：
-
-- 展开/收起 Profile 列表
-- 「激活」/「停用」按钮
-- 「+ 创建场景」
-
-激活后左侧环境列表的开关状态会同步更新。
+完整命令与 GUI 操作见 [用户指南 §8](USER_GUIDE.md#8-导入导出配置迁移)。
 
 ---
 
 ## 3. 配置文件格式
 
-`~/.envtools/config.toml` 完整示例见 [用户指南 §10](USER_GUIDE.md#10-配置文件)。
+`~/.envshelf/config.toml` 完整示例见 [用户指南 §10](USER_GUIDE.md#10-配置文件)。
 
 关键的向后兼容点：
 
@@ -119,4 +96,4 @@ groups = ["nodejs-env", "local-dns", "python-ml"]
 | `groups[].kind` | 保留写入，读取后忽略 |
 | `groups[].variables[].path_mode` | 生效；缺失时按 `override` 处理 |
 | `groups[].hosts_entries` | 生效；与 variables 并存 |
-| `profiles[].groups` | 环境名列表；引用不存在环境时激活会报 `GroupNotFound` |
+| `version` | 导入文件格式版本，当前为 `2`；`1` 仍可读 |

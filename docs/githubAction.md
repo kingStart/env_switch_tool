@@ -20,7 +20,7 @@ main 分支代码变更（改依赖时）
   └── Stale       → 每周日清理长期无响应的 Issue/PR
 
 推送 v* 标签
-  └── CI          → 6 目标并行构建 → 打包 → 生成校验和 → 创建 Release
+  └── CI          → 6 目标并行构建（P0 三个必成，P1 三个可选）→ 打包 → 生成校验和 → 创建 Release
 ```
 
 ---
@@ -65,23 +65,28 @@ cargo clippy --workspace -- -D warnings
 
 ### 2.4 `build`
 
-矩阵覆盖 6 个目标：
+矩阵覆盖 6 个目标，按优先级分两档（见 `AGENTS.md` §构建流水线）：
 
-| platform | arch | runner | rust_target |
-|---|---|---|---|
-| linux | x86_64 | ubuntu-latest | `x86_64-unknown-linux-gnu` |
-| linux | aarch64 | ubuntu-24.04-arm64 | `aarch64-unknown-linux-gnu` |
-| macos | x86_64 | macos-13 | `x86_64-apple-darwin` |
-| macos | aarch64 | macos-latest | `aarch64-apple-darwin` |
-| windows | x86_64 | windows-latest | `x86_64-pc-windows-msvc` |
-| windows | aarch64 | windows-latest | `aarch64-pc-windows-msvc` |
+| 优先级 | platform | arch | runner | rust_target | 主要产物 |
+|---|---|---|---|---|---|
+| **P0** | windows | x86_64 | windows-latest | `x86_64-pc-windows-msvc` | NSIS 安装包 |
+| **P0** | linux | x86_64 | ubuntu-latest | `x86_64-unknown-linux-gnu` | **deb** |
+| **P0** | linux | aarch64 | ubuntu-24.04-arm64 | `aarch64-unknown-linux-gnu` | **deb**（原生 ARM64 runner） |
+| P1 | macos | aarch64 | macos-latest | `aarch64-apple-darwin` | dmg / app.tar.gz |
+| P1 | macos | x86_64 | macos-13 | `x86_64-apple-darwin` | dmg / app.tar.gz |
+| P1 | windows | aarch64 | windows-latest | `aarch64-pc-windows-msvc` | NSIS 安装包 |
+
+- **P0 失败即阻塞 release**（`needs: [build]` 会等待全部矩阵项，P0 的失败使 build job 失败）。
+- **P1 设 `continue-on-error: ${{ matrix.optional == true }}`**，失败只标黄不阻塞发布，artifact 仍可上传。
+- Tauri `bundle.targets` 为 `"all"`，按平台自动出包：Windows→NSIS，Linux→deb/AppImage，macOS→dmg。
+- 若某平台工具链损坏（如 tauri-build 的 build.rs 资源问题），优先降级该目标到 P1，而不是删掉矩阵项，保留构建覆盖面。
 
 步骤：
 
 1. 安装 Rust 与系统依赖（Linux 装 GTK/WebKit）
 2. 安装 Node.js 并 `npm ci`
 3. 构建 CLI
-4. 将 CLI 复制为 Tauri sidecar（`src-tauri/binaries/envtools-<target>`）
+4. 将 CLI 复制为 Tauri sidecar（`src-tauri/binaries/envshelf-<target>`）
 5. `tauri build` 生成安装包
 6. 打包 CLI 为 `tar.gz`（Unix）/ `zip`（Windows）
 7. 上传两类 artifact：`installer-<platform>-<arch>`、`cli-<platform>-<arch>`

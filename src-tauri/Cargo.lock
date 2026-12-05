@@ -711,17 +711,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "envtools-application"
+name = "envshelf-application"
 version = "0.1.0"
 dependencies = [
- "envtools-domain",
+ "envshelf-domain",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
 ]
 
 [[package]]
-name = "envtools-domain"
+name = "envshelf-domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -729,13 +729,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "envtools-gui"
+name = "envshelf-gui"
 version = "0.1.0"
 dependencies = [
  "dirs",
- "envtools-application",
- "envtools-domain",
- "envtools-infrastructure",
+ "envshelf-application",
+ "envshelf-domain",
+ "envshelf-infrastructure",
  "serde",
  "serde_json",
  "tauri",
@@ -744,11 +744,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "envtools-infrastructure"
+name = "envshelf-infrastructure"
 version = "0.1.0"
 dependencies = [
- "envtools-application",
- "envtools-domain",
+ "envshelf-application",
+ "envshelf-domain",
  "serde",
  "thiserror 2.0.18",
  "toml 0.8.2",

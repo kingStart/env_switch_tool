@@ -1,11 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use envtools_domain::error::DomainError;
-use envtools_domain::repository::SystemEnvRepository;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::repository::SystemEnvRepository;
 
 /// Linux system environment backend.
-/// Writes to ~/.profile or /etc/profile.d/envtools.sh for persistence.
+/// Writes to ~/.profile or /etc/profile.d/envshelf.sh for persistence.
 pub struct LinuxEnvRepository {
     profile_path: PathBuf,
 }
@@ -14,13 +14,13 @@ impl LinuxEnvRepository {
     pub fn user_level() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
         Self {
-            profile_path: PathBuf::from(home).join(".profile.d").join("envtools.sh"),
+            profile_path: PathBuf::from(home).join(".profile.d").join("envshelf.sh"),
         }
     }
 
     pub fn system_level() -> Self {
         Self {
-            profile_path: PathBuf::from("/etc/profile.d/envtools.sh"),
+            profile_path: PathBuf::from("/etc/profile.d/envshelf.sh"),
         }
     }
 
@@ -55,7 +55,7 @@ impl LinuxEnvRepository {
             })?;
         }
 
-        let mut content = String::from("#!/bin/sh\n# Managed by envtools - DO NOT EDIT\n");
+        let mut content = String::from("#!/bin/sh\n# Managed by envshelf - DO NOT EDIT\n");
         for (key, value) in vars {
             content.push_str(&format!("export {key}=\"{value}\"\n"));
         }

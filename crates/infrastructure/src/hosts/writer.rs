@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::PathBuf;
 
-use envtools_application::port::HostsFileWriter;
-use envtools_domain::error::DomainError;
-use envtools_domain::model::hosts_entry::HostsEntry;
+use envshelf_application::port::HostsFileWriter;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::hosts_entry::HostsEntry;
 
-const MARKER_START: &str = "# >>> envtools managed >>>";
-const MARKER_END: &str = "# <<< envtools managed <<<";
+const MARKER_START: &str = "# >>> envshelf managed >>>";
+const MARKER_END: &str = "# <<< envshelf managed <<<";
+// Legacy envtools markers, stripped for forward compatibility.
+const LEGACY_MARKER_START: &str = ">>> envtools managed >>>";
+const LEGACY_MARKER_END: &str = "<<< envtools managed <<<";
 
 pub struct SystemHostsFileWriter {
     hosts_path: PathBuf,
@@ -56,11 +59,12 @@ impl SystemHostsFileWriter {
         let mut in_block = false;
 
         for line in content.lines() {
-            if line.trim() == MARKER_START {
+            let t = line.trim();
+            if t == MARKER_START || t.contains(LEGACY_MARKER_START) {
                 in_block = true;
                 continue;
             }
-            if line.trim() == MARKER_END {
+            if t == MARKER_END || t.contains(LEGACY_MARKER_END) {
                 in_block = false;
                 continue;
             }
@@ -111,7 +115,7 @@ mod tests {
 
     #[test]
     fn test_strip_managed_block() {
-        let content = "127.0.0.1 localhost\n# >>> envtools managed >>>\n192.168.1.1 test.local\n# <<< envtools managed <<<\n::1 localhost\n";
+        let content = "127.0.0.1 localhost\n# >>> envshelf managed >>>\n192.168.1.1 test.local\n# <<< envshelf managed <<<\n::1 localhost\n";
         let result = SystemHostsFileWriter::strip_managed_block(content);
         assert_eq!(result, "127.0.0.1 localhost\n::1 localhost\n");
     }
@@ -123,9 +127,9 @@ mod tests {
             HostsEntry::new("10.0.0.1", "db.local").unwrap(),
         ];
         let block = SystemHostsFileWriter::build_managed_block(&entries);
-        assert!(block.contains("# >>> envtools managed >>>"));
+        assert!(block.contains("# >>> envshelf managed >>>"));
         assert!(block.contains("127.0.0.1 api.local"));
         assert!(block.contains("10.0.0.1 db.local"));
-        assert!(block.contains("# <<< envtools managed <<<"));
+        assert!(block.contains("# <<< envshelf managed <<<"));
     }
 }

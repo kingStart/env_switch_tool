@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-use envtools_domain::error::DomainError;
-use envtools_domain::repository::SystemEnvRepository;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::repository::SystemEnvRepository;
 
 /// macOS system environment backend.
 /// Uses `launchctl setenv` for GUI apps and ~/.zprofile for shell persistence.
@@ -15,7 +15,7 @@ impl MacOsEnvRepository {
     pub fn new() -> Self {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/Shared".to_string());
         Self {
-            profile_path: PathBuf::from(home).join(".envtools_profile"),
+            profile_path: PathBuf::from(home).join(".envshelf_profile"),
         }
     }
 
@@ -44,7 +44,7 @@ impl MacOsEnvRepository {
     }
 
     fn write_profile(&self, vars: &[(String, String)]) -> Result<(), DomainError> {
-        let mut content = String::from("# Managed by envtools - DO NOT EDIT\n");
+        let mut content = String::from("# Managed by envshelf - DO NOT EDIT\n");
         for (key, value) in vars {
             content.push_str(&format!("export {key}=\"{value}\"\n"));
         }

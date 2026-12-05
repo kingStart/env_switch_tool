@@ -248,10 +248,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1435fa1053d8b2fbbe9be7e97eca7f33d37b28409959813daefc1446a14247f1"
 
 [[package]]
-name = "envtools-application"
+name = "envshelf-application"
 version = "0.1.0"
 dependencies = [
- "envtools-domain",
+ "envshelf-domain",
  "mockall",
  "serde",
  "serde_json",
@@ -260,22 +260,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "envtools-cli"
+name = "envshelf-cli"
 version = "0.1.0"
 dependencies = [
  "assert_cmd",
  "clap",
  "dirs",
- "envtools-application",
- "envtools-domain",
- "envtools-infrastructure",
+ "envshelf-application",
+ "envshelf-domain",
+ "envshelf-infrastructure",
  "predicates",
  "serde_json",
  "tempfile",
 ]
 
 [[package]]
-name = "envtools-domain"
+name = "envshelf-domain"
 version = "0.1.0"
 dependencies = [
  "chrono",
@@ -284,11 +284,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "envtools-infrastructure"
+name = "envshelf-infrastructure"
 version = "0.1.0"
 dependencies = [
- "envtools-application",
- "envtools-domain",
+ "envshelf-application",
+ "envshelf-domain",
  "serde",
  "tempfile",
  "thiserror",

@@ -18,7 +18,7 @@ pub struct ValueComposition {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedEnvironment {
     pub variables: HashMap<String, String>,
-    /// Keys managed by envtools (for cleanup/unset tracking).
+    /// Keys managed by envshelf (for cleanup/unset tracking).
     pub managed_keys: Vec<String>,
     /// Per-key composition info for keys built with prepend/append.
     pub compositions: HashMap<String, ValueComposition>,

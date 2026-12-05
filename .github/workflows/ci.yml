@@ -13,8 +13,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  BINARY_NAME: envtools
+  BINARY_NAME: envshelf
 
+# 构建优先级（见 AGENTS.md §构建流水线）：
+#   P0  windows x86_64 (NSIS) · linux x86_64 (deb) · linux aarch64 (deb) —— 必须成功，失败即阻塞 release
+#   P1  macos aarch64 / x86_64 / windows aarch64 —— 辅助产物，continue-on-error，不阻塞发布
 jobs:
   test:
     name: Test (${{ matrix.os }})
@@ -53,46 +56,60 @@ jobs:
     name: Build ${{ matrix.platform }} (${{ matrix.arch }})
     needs: [test, lint]
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Linux x86_64
+          # ── P0：高优先，必须成功 ──
+          # Linux x86_64 → deb
           - platform: linux
             arch: x86_64
             runner: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
+            priority: P0
+            optional: false
 
-          # Linux aarch64 (native ARM64 runner)
+          # Linux aarch64 → deb (原生 ARM64 runner)
           - platform: linux
             arch: aarch64
             runner: ubuntu-24.04-arm64
             rust_target: aarch64-unknown-linux-gnu
+            priority: P0
+            optional: false
 
+          # Windows x86_64 → NSIS 安装包
+          - platform: windows
+            arch: x86_64
+            runner: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            priority: P0
+            optional: false
+
+          # ── P1：辅助目标，失败不阻塞发布 ──
           # macOS x86_64
           - platform: macos
             arch: x86_64
             runner: macos-13
             rust_target: x86_64-apple-darwin
+            priority: P1
+            optional: true
 
           # macOS aarch64
           - platform: macos
             arch: aarch64
             runner: macos-latest
             rust_target: aarch64-apple-darwin
-
-          # Windows x86_64
-          - platform: windows
-            arch: x86_64
-            runner: windows-latest
-            rust_target: x86_64-pc-windows-msvc
+            priority: P1
+            optional: true
 
           # Windows aarch64
           - platform: windows
             arch: aarch64
             runner: windows-latest
             rust_target: aarch64-pc-windows-msvc
-
+            priority: P1
+            optional: true
     steps:
       - uses: actions/checkout@v4
 
@@ -127,23 +144,23 @@ jobs:
 
       # ── Build CLI binary ──
       - name: Build CLI
-        run: cargo build --release -p envtools-cli --target ${{ matrix.rust_target }}
+        run: cargo build --release -p envshelf-cli --target ${{ matrix.rust_target }}
 
       # ── Copy CLI to sidecar location ──
       - name: Prepare CLI sidecar (Unix)
         if: matrix.platform != 'windows'
         run: |
           mkdir -p src-tauri/binaries
-          cp target/${{ matrix.rust_target }}/release/envtools \
-             src-tauri/binaries/envtools-${{ matrix.rust_target }}
+          cp target/${{ matrix.rust_target }}/release/envshelf \
+             src-tauri/binaries/envshelf-${{ matrix.rust_target }}
 
       - name: Prepare CLI sidecar (Windows)
         if: matrix.platform == 'windows'
         shell: bash
         run: |
           mkdir -p src-tauri/binaries
-          cp target/${{ matrix.rust_target }}/release/envtools.exe \
-             src-tauri/binaries/envtools-${{ matrix.rust_target }}.exe
+          cp target/${{ matrix.rust_target }}/release/envshelf.exe \
+             src-tauri/binaries/envshelf-${{ matrix.rust_target }}.exe
 
       # ── Build installer via Tauri ──
       - name: Build installer (Tauri)

@@ -133,7 +133,7 @@ matrix:
       arch: x86_64
       runner: ubuntu-latest
       rust_target: x86_64-unknown-linux-gnu
-      cli_artifact: envtools
+      cli_artifact: envshelf
     - platform: linux
       arch: aarch64
       runner: ubuntu-latest          # 仍用 x86 runner
@@ -171,8 +171,8 @@ matrix:
 ```yaml
 - uses: actions/upload-artifact@v4
   with:
-    name: envtools-${{ matrix.platform }}-${{ matrix.arch }}
-    path: dist/envtools-${{ matrix.platform }}-${{ matrix.arch }}/
+    name: envshelf-${{ matrix.platform }}-${{ matrix.arch }}
+    path: dist/envshelf-${{ matrix.platform }}-${{ matrix.arch }}/
     retention-days: 30
 ```
 

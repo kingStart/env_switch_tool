@@ -1,6 +1,6 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::model::hosts_entry::HostsEntry;
-use envtools_domain::service::group_policy::ResolvedEnvironment;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::hosts_entry::HostsEntry;
+use envshelf_domain::service::group_policy::ResolvedEnvironment;
 
 /// Port: writes the resolved environment snapshot to a file that shell hooks can source.
 pub trait StateFileWriter: Send + Sync {

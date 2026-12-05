@@ -6,7 +6,7 @@
 
 ## 1. 项目是什么
 
-EnvTools —— 跨平台开发环境切换工具。一个「环境」同时承载**环境变量**与 **hosts 域名映射**，一键启停，已打开的终端实时生效。
+EnvShelf —— 跨平台开发环境切换工具。一个「环境」同时承载**环境变量**与 **hosts 域名映射**，一键启停，已打开的终端实时生效。
 
 - Rust workspace（4 个 crate）+ Tauri v2 + React 19
 - 目标平台：Windows / Linux / macOS，x86_64 与 aarch64
@@ -33,19 +33,19 @@ domain ← application ← infrastructure ← (cli | src-tauri)
 
 修改 `crates/cli/src/commands/mod.rs` 的 hook 生成或 `crates/infrastructure/src/shell/state_writer.rs` 时：
 
-1. **原始值必须可还原**。首次托管某键时把原值存入 `__ENVTOOLS_ORIG_<KEY>`，每轮应用前先还原。否则禁用环境会把 `PATH` 清空，用户的 shell 直接瘫痪。
+1. **原始值必须可还原**。首次托管某键时把原值存入 `__ENVSHELF_ORIG_<KEY>`，每轮应用前先还原。否则禁用环境会把 `PATH` 清空，用户的 shell 直接瘫痪。
 2. **值要转义，但占位符要保留**——这两者冲突，最易写错：
    - 普通值中的 `$`、`` ` ``、`"`、`\`（bash）或 `'`（fish/pwsh）不转义，用户值里的 `$(...)` 会在 source 时被执行（已实测验证过此漏洞）。
    - 但 `+PATH=` 产生的 `${PATH}` 是**占位符**，必须保持可展开，hook 在此前刚还原了 `PATH`。转义它会得到字面量 `"${PATH}"`，实测会让 PATH 彻底失效。
    - 正确写法：按 `compositions` 分支——组合键分段拼接（占位符不加引号），普通键整体转义。
 3. **fish 禁止字符串插值**。`set -gx PATH "/x:${PATH}"` 在 fish 中既是语法错误又会中断整个状态文件。必须 `set -gx PATH '/x' $PATH`，追加用 `set -ga`。
 4. **zsh 需 `setopt localoptions shwordsplit`**，且禁止 `${VAR_$x}` 形式（bad substitution），用 `eval` 间接取值。
-5. **状态文件的键清单标记**是 hook 判断托管范围的唯一依据：bash 用 `__ENVTOOLS_MANAGED_KEYS="..."`，fish 与 pwsh 用 `# __ENVTOOLS_INCOMING_KEYS ...`。
+5. **状态文件的键清单标记**是 hook 判断托管范围的唯一依据：bash 用 `__ENVSHELF_MANAGED_KEYS="..."`，fish 与 pwsh 用 `# __ENVSHELF_INCOMING_KEYS ...`。
 6. 改 hook 或 writer 后，**必须在真实 bash / zsh / fish 中验证**启用 → 修改 → 禁用全流程，确认 `PATH` 完整且特殊字符值不被执行。
 
 ### 2.3 hosts 安全边界
 
-- 只替换 `# >>> envtools managed >>>` 与 `# <<< envtools managed <<<` 之间的内容。
+- 只替换 `# >>> envshelf managed >>>` 与 `# <<< envshelf managed <<<` 之间的内容。
 - 标记块外的用户条目**永不改动**。
 - 同步失败返回 `ElevationRequired`，不得静默忽略。
 
@@ -67,7 +67,6 @@ crates/domain/src/
   model/env_variable.rs      值对象：key/value/path_mode + 校验
   model/hosts_entry.rs       值对象：ip/hostname + 校验
   model/priority.rs          值对象：优先级比较
-  model/profile.rs           聚合根：环境名集合
   model/group_kind.rs        兼容枚举（不参与逻辑）
   service/group_policy.rs    核心：跨环境合并 + ValueComposition
   repository.rs              Repository trait
@@ -78,7 +77,6 @@ crates/application/src/
   use_case/disable_group.rs  禁用 + 触发同步
   use_case/sync_environment.rs  解析并写状态文件
   use_case/manage_group.rs   增删查 + duplicate_group
-  use_case/manage_profile.rs 场景增删启停
   use_case/export_import.rs  JSON 导入导出
   port.rs                    StateFileWriter / HostsFileWriter / ElevationService
   dto.rs                     跨层数据传输
@@ -105,7 +103,7 @@ src/
   components/EnvironmentEditor.tsx  右侧双标签页
   components/CreateEnvironmentModal.tsx
   components/DuplicateEnvironmentModal.tsx
-  components/ProfileSection.tsx
+  components/MigrationModal.tsx      配置导入/导出（按环境迁移）
   components/SettingsPanel.tsx      主题与语言
   i18n/index.ts              en/zh 全量文案
 ```
@@ -192,7 +190,46 @@ npx tsc --noEmit                            # 动前端时
 
 ---
 
-## 8. 文档维护
+## 8. 构建流水线（CI/CD）
+
+`.github/workflows/ci.yml` 定义 4 个 job：`test` → `lint` → `build`（矩阵）→ `release`（仅 `v*` 标签）。
+
+### 构建优先级（改动矩阵时必须遵守）
+
+| 优先级 | 目标 | Runner | 主要产物 | 失败影响 |
+|---|---|---|---|---|
+| **P0** | windows x86_64 | `windows-latest` | NSIS 安装包 | **阻塞 release** |
+| **P0** | linux x86_64 | `ubuntu-latest` | **deb** | **阻塞 release** |
+| **P0** | linux aarch64 | `ubuntu-24.04-arm64` | **deb**（原生 ARM64） | **阻塞 release** |
+| P1 | macos aarch64 | `macos-latest` | dmg / app.tar.gz | 不阻塞（`continue-on-error`） |
+| P1 | macos x86_64 | `macos-13` | dmg / app.tar.gz | 不阻塞 |
+| P1 | windows aarch64 | `windows-latest` | NSIS 安装包 | 不阻塞 |
+
+约定：
+
+- 矩阵项必须带 `priority: P0/P1` 与 `optional: true/false`，`continue-on-error: ${{ matrix.optional == true }}` 由 `optional` 驱动。
+- **新增/调整矩阵时不要删掉 P0 项**；若某目标工具链损坏，将其降到 P1 保留覆盖面，而不是移除。
+- Tauri `bundle.targets` 为 `"all"`，按平台自动出包（Windows→NSIS，Linux→deb/AppImage，macOS→dmg），不要在 `tauri.conf.json` 里写死 targets 数组。
+- 产物命名：`installer-<platform>-<arch>`、`cli-<platform>-<arch>`；CLI 另打 `tar.gz`（Unix）/ `zip`（Windows）。
+- `release` job 依赖 `build` 全部矩阵项结束；P1 失败只标黄，P0 失败则整个 build job 失败、release 不执行。
+
+### 本地验证 CI 与打包
+
+```bash
+cargo test --workspace
+cargo fmt --all -- --check
+cargo clippy --workspace -- -D warnings
+npx tsc --noEmit
+# 本地打包（示例，Windows）：
+#   cargo build --release -p envshelf-cli --target x86_64-pc-windows-msvc
+#   npx tauri build --target x86_64-pc-windows-msvc
+```
+
+> `cargo test --workspace` 不编译 `src-tauri`（workspace 中 `exclude`）。GUI 改动必须 `cd src-tauri && cargo build`。
+
+---
+
+## 9. 文档维护
 
 改动代码后同步更新对应文档：
 
@@ -202,14 +239,14 @@ npx tsc --noEmit                            # 动前端时
 | 命令/参数/配置格式变更 | `docs/USER_GUIDE.md` |
 | 分层、模型、核心流程变更 | `docs/ARCHITECTURE.md` |
 | 构建/测试流程变更 | `docs/DEVELOPMENT.md` |
-| workflow 变更 | `docs/githubAction.md` |
+| workflow 变更 | `docs/githubAction.md` + 本文件 §8（构建优先级） |
 | 项目事实或约束变更 | 本文件 |
 
 ---
 
-## 9. 环境注意事项（本工作区）
+## 10. 环境注意事项（本工作区）
 
 - 这是 git worktree，所有命令在 worktree 根目录执行，**不要 `cd` 到主仓库根**。
 - git stash 栈与其他 worktree 共享，禁止裸 `git stash` / `git stash pop`；需要暂存时用 WIP 提交或 `git stash push -u -m "<唯一标签>"`。
-- 本地开发务必用 `--config-dir` 指向临时目录，避免污染 `~/.envtools` 与真实的 `/etc/hosts`。
+- 本地开发务必用 `--config-dir` 指向临时目录，避免污染 `~/.envshelf` 与真实的 `/etc/hosts`。
 - 测试 `/etc/hosts` 相关功能后，务必从备份还原。

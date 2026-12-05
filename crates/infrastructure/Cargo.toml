@@ -1,11 +1,11 @@
 [package]
-name = "envtools-infrastructure"
+name = "envshelf-infrastructure"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-envtools-domain = { path = "../domain" }
-envtools-application = { path = "../application" }
+envshelf-domain = { path = "../domain" }
+envshelf-application = { path = "../application" }
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"

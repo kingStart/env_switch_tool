@@ -42,7 +42,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: envtools 版本
+      label: envshelf 版本
       placeholder: "v0.1.0"
     validations:
       required: true

@@ -1,5 +1,5 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::model::hosts_entry::HostsEntry;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::model::hosts_entry::HostsEntry;
 
 #[test]
 fn valid_ipv4_entry() {

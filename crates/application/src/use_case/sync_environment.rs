@@ -1,6 +1,6 @@
-use envtools_domain::error::DomainError;
-use envtools_domain::repository::GroupRepository;
-use envtools_domain::service::group_policy::GroupPolicy;
+use envshelf_domain::error::DomainError;
+use envshelf_domain::repository::GroupRepository;
+use envshelf_domain::service::group_policy::GroupPolicy;
 
 use crate::port::StateFileWriter;
 

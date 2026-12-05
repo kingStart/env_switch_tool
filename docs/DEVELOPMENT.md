@@ -1,6 +1,6 @@
 # 开发与二次开发手册
 
-面向需要修改 EnvTools 源码的开发者。阅读顺序建议：本文 → [架构设计](ARCHITECTURE.md) → 目标层的源码。
+面向需要修改 EnvShelf 源码的开发者。阅读顺序建议：本文 → [架构设计](ARCHITECTURE.md) → 目标层的源码。
 
 ---
 
@@ -42,7 +42,7 @@ npx tsc --noEmit            # 仅 GUI 需要
 ## 2. 仓库结构
 
 ```
-env_switch_tool/
+envshelf/
 ├── Cargo.toml                # Rust workspace 根（不含 src-tauri）
 ├── crates/
 │   ├── domain/               # 纯逻辑，零框架依赖
@@ -73,10 +73,10 @@ env_switch_tool/
 
 | 层 | crate | 允许依赖 | 禁止 |
 |---|---|---|---|
-| Domain | `envtools-domain` | 仅 `thiserror`、`chrono` 等纯逻辑库 | serde / clap / tokio / 任何 I/O |
-| Application | `envtools-application` | domain | 具体 I/O 实现 |
-| Infrastructure | `envtools-infrastructure` | domain、application | 反向依赖 application 的具体用例 |
-| Interface | `envtools-cli`、`src-tauri` | 全部 | 被任何内层依赖 |
+| Domain | `envshelf-domain` | 仅 `thiserror`、`chrono` 等纯逻辑库 | serde / clap / tokio / 任何 I/O |
+| Application | `envshelf-application` | domain | 具体 I/O 实现 |
+| Infrastructure | `envshelf-infrastructure` | domain、application | 反向依赖 application 的具体用例 |
+| Interface | `envshelf-cli`、`src-tauri` | 全部 | 被任何内层依赖 |
 
 新增代码前自查：
 
@@ -96,7 +96,7 @@ env_switch_tool/
 1. **先写失败测试**：`crates/domain/tests/<概念>_test.rs`。
 2. 在 `crates/domain/src/model/` 新增文件，并在 `model/mod.rs` 导出。
 3. 若涉及持久化，同步修改 `crates/infrastructure/src/persistence/toml_repository.rs` 的序列化结构。
-4. 运行 `cargo test -p envtools-domain`。
+4. 运行 `cargo test -p envshelf-domain`。
 
 ### 4.2 新增一个 CLI 子命令
 
@@ -135,7 +135,7 @@ shell 集成分两处，改其一必须同步另一处：
 
 **这是最容易出问题的区域**，务必阅读 [架构文档的 shell 集成章节](ARCHITECTURE.md#5-shell-集成) 并遵守以下不变量：
 
-- **原始值必须可还原**：hook 在首次托管某键时保存 `__ENVTOOLS_ORIG_<KEY>`，每轮先还原再应用。否则禁用环境会把 `PATH` 变成空串。
+- **原始值必须可还原**：hook 在首次托管某键时保存 `__ENVSHELF_ORIG_<KEY>`，每轮先还原再应用。否则禁用环境会把 `PATH` 变成空串。
 - **值必须转义，占位符必须保留**：这两件事互相冲突，是本节最容易写错的地方。
   - 普通值里的 `$`、`` ` ``、`"`、`\`（bash）、`'`（fish/pwsh）必须转义或改用单引号，否则用户值里的 `$(...)` 会在 source 时**被执行**。
   - 但 `+PATH=` 这类组合键产生的 `${PATH}` **是占位符，必须保持可展开**，因为 hook 在此之前刚把 `PATH` 还原成正确值。把它转义掉会让 `PATH` 变成字面量 `"${PATH}"`。
@@ -143,8 +143,8 @@ shell 集成分两处，改其一必须同步另一处：
 - **fish 不能用字符串插值**：`set -gx PATH "/x:${PATH}"` 是语法错误。必须写 `set -gx PATH '/x' $PATH`。
 - **zsh 不分词**：`for k in $list` 在 zsh 只迭代一次，需 `setopt localoptions shwordsplit`；`${VAR_$x}` 会 bad substitution，用 `eval` 间接取值。
 - **`stat` 探测而非判定 OS**：GNU stat 在 Linux 与装过 coreutils 的 macOS 上都用 `-c`，BSD stat 用 `-f`。按 `$OSTYPE` 选择会在 macOS + coreutils 上恒得 0（实测复现）。
-- **三处 pwsh 解析必须同格式**：状态写出器产生 `# __ENVTOOLS_INCOMING_KEYS A,B`（注释前缀 + 逗号分隔）。`crates/cli/src/commands/mod.rs` 的 hook 与 `src-tauri/src/lib.rs` 注入的 hook 都必须按这个格式解析——曾出现 CLI 侧漏掉 `# ` 前缀且用空格分割，导致键跟踪完全失效。
-- **状态文件首行标记**：`__ENVTOOLS_MANAGED_KEYS`（bash）/ `# __ENVTOOLS_INCOMING_KEYS`（fish、pwsh）是 hook 判断「这一轮要托管哪些键」的唯一依据。注意 bash 的标记行本身会出现在 `managed_keys` 里，转义它无副作用。
+- **三处 pwsh 解析必须同格式**：状态写出器产生 `# __ENVSHELF_INCOMING_KEYS A,B`（注释前缀 + 逗号分隔）。`crates/cli/src/commands/mod.rs` 的 hook 与 `src-tauri/src/lib.rs` 注入的 hook 都必须按这个格式解析——曾出现 CLI 侧漏掉 `# ` 前缀且用空格分割，导致键跟踪完全失效。
+- **状态文件首行标记**：`__ENVSHELF_MANAGED_KEYS`（bash）/ `# __ENVSHELF_INCOMING_KEYS`（fish、pwsh）是 hook 判断「这一轮要托管哪些键」的唯一依据。注意 bash 的标记行本身会出现在 `managed_keys` 里，转义它无副作用。
 
 `crates/infrastructure/tests/state_writer_test.rs` 中有三条守护测试：
 `bash_writer_escapes_command_substitution_and_quotes`、
@@ -153,7 +153,7 @@ shell 集成分两处，改其一必须同步另一处：
 
 ### 4.5 修改 hosts 同步
 
-- 标记块常量在 `crates/infrastructure/src/hosts/writer.rs`：`# >>> envtools managed >>>` / `# <<< envtools managed <<<`。
+- 标记块常量在 `crates/infrastructure/src/hosts/writer.rs`：`# >>> envshelf managed >>>` / `# <<< envshelf managed <<<`。
 - **不得破坏用户手写条目**：写入时只替换标记块内内容，标记块外原样保留。
 - 禁用全部环境后 sync 应清空标记块，而不是删除整段内容。
 
@@ -175,8 +175,8 @@ shell 集成分两处，改其一必须同步另一处：
 
 ```bash
 cargo test --workspace                      # 全量
-cargo test -p envtools-domain               # 单层
-cargo test -p envtools-domain test_xxx      # 单测
+cargo test -p envshelf-domain               # 单层
+cargo test -p envshelf-domain test_xxx      # 单测
 ```
 
 ### 5.3 真机验证（不能只靠单元测试的部分）
@@ -214,7 +214,7 @@ linker = "x86_64-w64-mingw32-gcc"
 runner = "wine64"
 TOML
 
-WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all \
+WINEPREFIX=/tmp/wine-envshelf WINEDEBUG=-all \
   cargo test --workspace --target x86_64-pc-windows-gnu
 ```
 
@@ -224,12 +224,12 @@ WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all \
 **第三层：运行产物并检查生成的文件**
 
 ```bash
-W=target/x86_64-pc-windows-gnu/debug/envtools.exe
-WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+W=target/x86_64-pc-windows-gnu/debug/envshelf.exe
+WINEPREFIX=/tmp/wine-envshelf WINEDEBUG=-all wine64 $W \
   --config-dir 'Z:\tmp\wincli' group create demo
-WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+WINEPREFIX=/tmp/wine-envshelf WINEDEBUG=-all wine64 $W \
   --config-dir 'Z:\tmp\wincli' set demo +PATH=/opt/x
-WINEPREFIX=/tmp/wine-envtools WINEDEBUG=-all wine64 $W \
+WINEPREFIX=/tmp/wine-envshelf WINEDEBUG=-all wine64 $W \
   --config-dir 'Z:\tmp\wincli' enable demo
 cat /tmp/wincli/active.ps1      # 检查生成内容
 ```
@@ -260,7 +260,7 @@ cargo check --workspace --target x86_64-apple-darwin --tests
 | 位置 | 内容 | 风险 |
 |---|---|---|
 | `crates/infrastructure/src/hosts/elevation.rs` | `osascript ... with administrator privileges` | 引号/反斜杠转义（当前路径含空格会失效） |
-| `crates/infrastructure/src/platform/macos.rs` | `launchctl setenv` + `~/.envtools_profile` | **主流程未调用**，属于未使用的适配器 |
+| `crates/infrastructure/src/platform/macos.rs` | `launchctl setenv` + `~/.envshelf_profile` | **主流程未调用**，属于未使用的适配器 |
 | bash/fish hook 的 `stat` | BSD 用 `-f`，GNU 用 `-c` | 见下方不变量 |
 
 **`stat` 不能按操作系统选择。** 早期实现用 `$OSTYPE == linux-gnu*` 判断，在「macOS 装了
@@ -281,12 +281,12 @@ Tauri 应用在 macOS 的签名与公证、Apple Silicon 上的实际运行。
 ### 6.1 CLI
 
 ```bash
-cargo build -p envtools-cli
-./target/debug/envtools --config-dir /tmp/envtools-dev group create demo
-./target/debug/envtools --config-dir /tmp/envtools-dev group list
+cargo build -p envshelf-cli
+./target/debug/envshelf --config-dir /tmp/envshelf-dev group create demo
+./target/debug/envshelf --config-dir /tmp/envshelf-dev group list
 ```
 
-用 `--config-dir` 隔离，避免污染 `~/.envtools`。
+用 `--config-dir` 隔离，避免污染 `~/.envshelf`。
 
 ### 6.2 GUI
 
@@ -297,18 +297,18 @@ GUI 的 dev 构建通过 `devUrl` 加载 Vite 服务，因此**必须先起前�
 npm run dev
 
 # 终端 2：sidecar 缺失会导致构建失败
-cp target/debug/envtools src-tauri/binaries/envtools-x86_64-unknown-linux-gnu
+cp target/debug/envshelf src-tauri/binaries/envshelf-x86_64-unknown-linux-gnu
 cd src-tauri && cargo build
-./target/debug/envtools-gui
+./target/debug/envshelf-gui
 ```
 
-`src-tauri/binaries/envtools-*` 在 `.gitignore` 中，由 CI 生成；本地开发需手动复制，否则报 `resource path ... doesn't exist`。
+`src-tauri/binaries/envshelf-*` 在 `.gitignore` 中，由 CI 生成；本地开发需手动复制，否则报 `resource path ... doesn't exist`。
 
 WSL / 容器内没有显示器时可用虚拟屏：
 
 ```bash
 Xvfb :99 -screen 0 1280x800x24 &
-DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./src-tauri/target/debug/envtools-gui
+DISPLAY=:99 GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./src-tauri/target/debug/envshelf-gui
 ```
 
 ---
@@ -342,7 +342,7 @@ cargo test --workspace
 | [README.md](../README.md) | 项目定位、特性、快速开始 | 新增用户可见能力时 |
 | [USER_GUIDE.md](USER_GUIDE.md) | 完整使用说明、CLI 参考 | 命令/参数/配置格式变更时 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 分层架构、领域模型、数据流 | 结构或核心流程变更时 |
-| [HOSTS_PROFILE.md](HOSTS_PROFILE.md) | hosts 与 profile 专题 | 该功能行为变更时 |
+| [HOSTS_PROFILE.md](HOSTS_PROFILE.md) | hosts 与配置迁移专题 | 该功能行为变更时 |
 | [DEVELOPMENT.md](DEVELOPMENT.md)（本文） | 二次开发手册 | 构建/测试/流程变更时 |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | 贡献流程、PR 要求 | 协作流程变更时 |
 | [githubAction.md](githubAction.md) | CI/CD 流水线说明 | workflow 变更时 |

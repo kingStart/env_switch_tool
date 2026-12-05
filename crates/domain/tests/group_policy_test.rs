@@ -1,6 +1,6 @@
-use envtools_domain::model::env_variable::{EnvVariable, PathMode};
-use envtools_domain::model::managed_group::ManagedGroup;
-use envtools_domain::service::group_policy::{GroupPolicy, ResolvedEnvironment};
+use envshelf_domain::model::env_variable::{EnvVariable, PathMode};
+use envshelf_domain::model::managed_group::ManagedGroup;
+use envshelf_domain::service::group_policy::{GroupPolicy, ResolvedEnvironment};
 
 type EnvGroup = ManagedGroup;
 

@@ -1,12 +1,12 @@
 [package]
-name = "envtools-gui"
+name = "envshelf-gui"
 version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-envtools-domain = { path = "../crates/domain" }
-envtools-application = { path = "../crates/application" }
-envtools-infrastructure = { path = "../crates/infrastructure" }
+envshelf-domain = { path = "../crates/domain" }
+envshelf-application = { path = "../crates/application" }
+envshelf-infrastructure = { path = "../crates/infrastructure" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
 serde = { version = "1", features = ["derive"] }
@@ -17,7 +17,7 @@ dirs = "6"
 tauri-build = { version = "2", features = [] }
 
 [lib]
-name = "envtools_gui_lib"
+name = "envshelf_gui_lib"
 crate-type = ["cdylib", "rlib"]
 
 [profile.release]

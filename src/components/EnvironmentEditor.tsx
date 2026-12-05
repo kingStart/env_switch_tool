@@ -24,7 +24,7 @@ interface GroupDetail {
 
 interface Props {
   groupName: string;
-  /** Changes when an outside action (toggle, profile switch) mutated this group. */
+  /** Changes when an outside action (toggle, import) mutated this group. */
   reloadToken?: number;
   onUpdate: () => void;
   onDuplicate: (name: string) => void;

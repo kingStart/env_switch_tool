@@ -55,19 +55,39 @@ export interface Messages {
   theme_dark: string;
   theme_system: string;
   language: string;
-  // Profiles
-  profiles: string;
-  no_profiles: string;
-  create_profile: string;
-  profile_name: string;
-  profile_groups: string;
-  activate: string;
-  deactivate: string;
+  // Import / export (config migration)
+  import_export: string;
+  import_config: string;
+  export_config: string;
+  import_source: string;
+  import_source_hint: string;
+  import_choose_file: string;
+  import_paste_placeholder: string;
+  import_preview: string;
+  import_mode: string;
+  import_mode_skip: string;
+  import_mode_skip_hint: string;
+  import_mode_overwrite: string;
+  import_mode_overwrite_hint: string;
+  import_mode_rename: string;
+  import_mode_rename_hint: string;
+  import_environments: string;
+  import_select_all: string;
+  import_select_none: string;
+  import_exists: string;
+  import_confirm: string;
+  import_close: string;
+  import_result: string;
+  import_renamed: string;
+  import_failed: string;
+  export_copy: string;
+  export_copied: string;
+  export_hint: string;
   sync_hosts: string;
 }
 
 const en: Messages = {
-  app_title: "EnvTools",
+  app_title: "EnvShelf",
   active_count: "{active}/{total} active",
   new_environment: "New Environment",
   select_environment: "Select an environment to manage",
@@ -116,18 +136,39 @@ const en: Messages = {
   theme_dark: "Dark",
   theme_system: "System",
   language: "Language",
-  profiles: "Profiles",
-  no_profiles: "No profiles yet",
-  create_profile: "Create Profile",
-  profile_name: "Profile Name",
-  profile_groups: "Environments",
-  activate: "Activate",
-  deactivate: "Deactivate",
+  import_export: "Import / Export",
+  import_config: "Import Configuration",
+  export_config: "Export Configuration",
+  import_source: "Configuration file",
+  import_source_hint: "Paste the exported JSON, or pick a .json file.",
+  import_choose_file: "Choose file",
+  import_paste_placeholder: '{ "version": 2, "groups": [ ... ] }',
+  import_preview: "Preview",
+  import_mode: "Conflict strategy",
+  import_mode_skip: "Skip",
+  import_mode_skip_hint: "Keep the local environment, ignore the incoming one",
+  import_mode_overwrite: "Overwrite",
+  import_mode_overwrite_hint: "Replace the local environment with the incoming one",
+  import_mode_rename: "Rename",
+  import_mode_rename_hint: 'Import as "<name>-imported", keeping both',
+  import_environments: "Environments to migrate",
+  import_select_all: "Select all",
+  import_select_none: "Clear",
+  import_exists: "exists",
+  import_confirm: "Migrate selected",
+  import_close: "Close",
+  import_result:
+    "Imported {imported}, overwritten {overwritten}, skipped {skipped}, renamed {renamed}, failed {failed}",
+  import_renamed: "Renamed",
+  import_failed: "Failed",
+  export_copy: "Copy JSON",
+  export_copied: "Copied to clipboard",
+  export_hint: "Copy the JSON below and keep it as a backup or move it to another machine.",
   sync_hosts: "Sync Hosts",
 };
 
 const zh: Messages = {
-  app_title: "EnvTools",
+  app_title: "EnvShelf",
   active_count: "{active}/{total} 已启用",
   new_environment: "新建环境",
   select_environment: "选择一个环境进行管理",
@@ -176,13 +217,34 @@ const zh: Messages = {
   theme_dark: "深色",
   theme_system: "跟随系统",
   language: "语言",
-  profiles: "场景",
-  no_profiles: "暂无场景",
-  create_profile: "创建场景",
-  profile_name: "场景名称",
-  profile_groups: "关联环境",
-  activate: "启用",
-  deactivate: "停用",
+  import_export: "导入 / 导出",
+  import_config: "导入配置",
+  export_config: "导出配置",
+  import_source: "配置文件",
+  import_source_hint: "粘贴导出的 JSON，或选择一个 .json 文件。",
+  import_choose_file: "选择文件",
+  import_paste_placeholder: '{ "version": 2, "groups": [ ... ] }',
+  import_preview: "预览",
+  import_mode: "同名环境处理",
+  import_mode_skip: "跳过",
+  import_mode_skip_hint: "保留本地环境，忽略文件中的同名项",
+  import_mode_overwrite: "覆盖",
+  import_mode_overwrite_hint: "用文件中的内容替换本地环境",
+  import_mode_rename: "重命名",
+  import_mode_rename_hint: '以「<名称>-imported」导入，两者都保留',
+  import_environments: "要迁移的环境",
+  import_select_all: "全选",
+  import_select_none: "清空",
+  import_exists: "已存在",
+  import_confirm: "迁移选中项",
+  import_close: "关闭",
+  import_result:
+    "已导入 {imported}，已覆盖 {overwritten}，已跳过 {skipped}，已重命名 {renamed}，失败 {failed}",
+  import_renamed: "重命名",
+  import_failed: "失败",
+  export_copy: "复制 JSON",
+  export_copied: "已复制到剪贴板",
+  export_hint: "复制下方 JSON，可作为备份或迁移到其他机器。",
   sync_hosts: "同步 Hosts",
 };
 
@@ -207,8 +269,8 @@ export interface I18nContext {
 }
 
 export const I18nCtx = createContext<I18nContext>({
-  locale: "en",
-  messages: en,
+  locale: "zh",
+  messages: zh,
   setLocale: () => {},
 });
 

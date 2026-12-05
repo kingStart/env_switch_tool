@@ -1,7 +1,7 @@
 use std::process::Command;
 
-use envtools_application::port::ElevationService;
-use envtools_domain::error::DomainError;
+use envshelf_application::port::ElevationService;
+use envshelf_domain::error::DomainError;
 
 #[derive(Default)]
 pub struct PlatformElevationService;
@@ -43,7 +43,7 @@ impl ElevationService for PlatformElevationService {
 
         #[cfg(target_os = "linux")]
         {
-            let mut cmd_args = vec![exe.to_str().unwrap_or("envtools")];
+            let mut cmd_args = vec![exe.to_str().unwrap_or("envshelf")];
             cmd_args.extend_from_slice(args);
             let status = Command::new("pkexec")
                 .args(&cmd_args)

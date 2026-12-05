@@ -11,8 +11,8 @@
       [Environment]::SetEnvironmentVariable(\"Path\", \"$currentPath;$instDir\", \"User\"); \
     }"'
 
-  ; Run envtools init to inject shell hooks
-  nsExec::ExecToLog '"$INSTDIR\envtools.exe" init'
+  ; Run envshelf init to inject shell hooks
+  nsExec::ExecToLog '"$INSTDIR\envshelf.exe" init'
 !macroend
 
 ; Post-uninstall: Remove installation directory from user PATH
