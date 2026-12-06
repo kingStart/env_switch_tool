@@ -7,8 +7,10 @@ on:
     branches: [main]
 
 concurrency:
+  # P0 目标必须跑完：不做自动取消，避免新 push 掐断未完成的构建矩阵。
+  # queue 行为 = 同一 ref 的下一次 run 排队等待，而不是取消当前 run。
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
