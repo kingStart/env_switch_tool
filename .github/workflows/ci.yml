@@ -7,10 +7,10 @@ on:
     branches: [main]
 
 concurrency:
-  # P0 目标必须跑完：不做自动取消，避免新 push 掐断未完成的构建矩阵。
-  # queue 行为 = 同一 ref 的下一次 run 排队等待，而不是取消当前 run。
+  # test / lint / release：同一 ref 上新 push 时自动取消旧 run（快速反馈）。
+  # build job 用独立的 job 级 concurrency group 覆盖此设置，见下方 build.concurrency。
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -58,6 +58,11 @@ jobs:
     name: Build ${{ matrix.platform }} (${{ matrix.arch }})
     needs: [test, lint]
     runs-on: ${{ matrix.runner }}
+    # P0 矩阵必须跑完：与 workflow 级 group 不同名，避免被新 push 掐断；
+    # 同一 ref 上的下一次 build 排队等待，而不是取消当前 build。
+    concurrency:
+      group: ${{ github.workflow }}-build-${{ github.ref }}
+      cancel-in-progress: false
     continue-on-error: ${{ matrix.optional == true }}
     strategy:
       fail-fast: false
