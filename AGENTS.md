@@ -192,26 +192,35 @@ npx tsc --noEmit                            # 动前端时
 
 ## 8. 构建流水线（CI/CD）
 
-`.github/workflows/ci.yml` 定义 4 个 job：`test` → `lint` → `build`（矩阵）→ `release`（仅 `v*` 标签）。
+`.github/workflows/ci.yml` 定义 5 个 job：`test` → `lint` → `build-p0` / `build-p1`（各自矩阵）→ `release`（仅 `v*` 标签）。P0 与 P1 拆成两个 job，`release` 只要求 P0 成功。
 
 ### 构建优先级（改动矩阵时必须遵守）
 
 | 优先级 | 目标 | Runner | 主要产物 | 失败影响 |
 |---|---|---|---|---|
-| **P0** | windows x86_64 | `windows-latest` | NSIS 安装包 | **阻塞 release** |
-| **P0** | linux x86_64 | `ubuntu-latest` | **deb** | **阻塞 release** |
-| **P0** | linux aarch64 | `ubuntu-24.04-arm64` | **deb**（原生 ARM64） | **阻塞 release** |
+| **P0** | windows x86_64 | `windows-latest` | NSIS 安装包（MSI 也支持） | **阻塞 release** |
+| **P0** | linux x86_64 | `ubuntu-latest` | **deb**（`--bundles deb`） | **阻塞 release** |
+| **P0** | linux aarch64 | `ubuntu-24.04-arm` | **deb**（原生 ARM64） | **阻塞 release** |
 | P1 | macos aarch64 | `macos-latest` | dmg / app.tar.gz | 不阻塞（`continue-on-error`） |
-| P1 | macos x86_64 | `macos-13` | dmg / app.tar.gz | 不阻塞 |
-| P1 | windows aarch64 | `windows-latest` | NSIS 安装包 | 不阻塞 |
+| P1 | macos x86_64 | `macos-15-intel` | dmg / app.tar.gz | 不阻塞 |
+| P1 | windows aarch64 | `windows-latest` | NSIS（`--bundles nsis`，WiX 不支持 ARM64） | 不阻塞 |
+
+> **Runner 标签易错点**（曾导致 P0 整批 cancelled）：
+> - Linux ARM64 的正确标签是 **`ubuntu-24.04-arm`**，不是 `ubuntu-24.04-arm64`；写错会永远排队直到被取消。
+> - `macos-13` 已于 2025-12-04 退役，Intel 构建改用 **`macos-15-intel`**。
+> - 上述 arm 标签仅在**公开仓库**免费可用。
 
 约定：
 
-- 矩阵项必须带 `priority: P0/P1` 与 `optional: true/false`，`continue-on-error: ${{ matrix.optional == true }}` 由 `optional` 驱动。
+- P0/P1 拆成两个独立 job（`build-p0`、`build-p1`），各自一个矩阵；P1 job 设 `continue-on-error: true`。
 - **新增/调整矩阵时不要删掉 P0 项**；若某目标工具链损坏，将其降到 P1 保留覆盖面，而不是移除。
-- Tauri `bundle.targets` 为 `"all"`，按平台自动出包（Windows→NSIS，Linux→deb/AppImage，macOS→dmg），不要在 `tauri.conf.json` 里写死 targets 数组。
+- **绝不要给矩阵 job 设置 job 级 `concurrency`**：GitHub 同一 concurrency group 只允许 1 个 running + 1 个 pending，6 个矩阵实例共享 group 会让其中 4 个直接 `cancelled`（P0 也跑不完）。取消策略统一由 workflow 级 `concurrency` 控制。
+- workflow 级 `concurrency.cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}`：PR/分支 push 取消旧 run（快速反馈），**tag 构建永不取消**。
+- 需要按平台裁剪产物时用 job 级 `bundle_flags`（`--bundles deb` / `--bundles nsis`），不要在 `tauri.conf.json` 里写死 targets 数组。
+- **Tauri npm 包与 Rust crate 的 major.minor 必须一致**：`@tauri-apps/api`、`@tauri-apps/cli` 与 `src-tauri/Cargo.lock` 的 `tauri` 版本要对齐，否则 `tauri build` 直接报 `Found version mismatched Tauri packages` 并退出 1。
 - 产物命名：`installer-<platform>-<arch>`、`cli-<platform>-<arch>`；CLI 另打 `tar.gz`（Unix）/ `zip`（Windows）。
-- `release` job 依赖 `build` 全部矩阵项结束；P1 失败只标黄，P0 失败则整个 build job 失败、release 不执行。
+- `release` job 依赖 `test`/`lint`/`build-p0`/`build-p1` 全部结束，但 `if` 只校验 P0 成功；P1 失败只标黄，不影响发布。
+- CI 支持 `workflow_dispatch` 手动触发：打 tag 前可先手动跑一遍验证矩阵。
 
 ### 本地验证 CI 与打包
 
