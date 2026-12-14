@@ -7,7 +7,7 @@ edition.workspace = true
 envshelf-domain = { path = "../domain" }
 envshelf-application = { path = "../application" }
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1.2"
 thiserror = "2"
 
 [target.'cfg(windows)'.dependencies]
